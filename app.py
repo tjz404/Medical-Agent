@@ -57,6 +57,27 @@ def allowed_file(filename):
     """Check if file has an allowed extension"""
     return '.' in filename and filename.rsplit('.', 1)[1].lower() in ALLOWED_EXTENSIONS
 
+def ensure_model_credentials():
+    """Reject missing or placeholder model credentials before calling the provider.
+    在调用模型提供程序之前检查模型 API 凭证是否配置正确，避免缺失值或占位符值，否则抛出 HTTPException 503 错误。
+    """
+    api_key = os.getenv("openai_api_key", "").strip()
+    if not api_key or api_key == "replace-with-your-proxy-key":
+        raise HTTPException(
+            status_code=503,
+            detail="Model API credentials are not configured. Set openai_api_key in .env and recreate the container.",
+        )
+
+def raise_model_error(error):
+    """Convert provider authentication failures into an actionable API response."""
+    error_message = str(error)
+    if "401" in error_message or "unauthorized" in error_message.lower():
+        raise HTTPException(
+            status_code=502,
+            detail="The model provider rejected openai_api_key. Update .env with a valid key and recreate the container.",
+        ) from error
+    raise HTTPException(status_code=500, detail=error_message) from error
+
 def cleanup_old_audio():
     """Deletes all .mp3 files in the uploads/speech folder every 5 minutes."""
     while True:
@@ -81,6 +102,63 @@ class SpeechRequest(BaseModel):
     text: str
     voice_id: str = "EXAMPLE_VOICE_ID"  # Default voice ID
 
+
+# Human validation is a follow-up to a completed diagnosis. Keep the original
+# result server-side so validation cannot accidentally become a new chat query.
+VALIDATION_TTL_SECONDS = 30 * 60
+pending_validations: Dict[str, Dict[str, Union[str, float]]] = {}
+pending_validations_lock = threading.Lock()
+
+
+def extract_diagnosis(response_text: str) -> str:
+    """Remove the validation instructions while preserving the diagnosis itself."""
+    validation_marker = "**Human Validation Required:**"
+    return response_text.split(validation_marker, 1)[0].rstrip()
+
+
+def remember_pending_validation(session_id: str, response_data: Dict, response_text: str) -> Optional[str]:
+    """Store a diagnosis waiting for human validation and return its task ID."""
+    if "HUMAN_VALIDATION" not in (response_data.get("agent_name") or ""):
+        return None
+
+    validation_id = str(uuid.uuid4())
+    with pending_validations_lock:
+        now = time.time()
+        expired_ids = [
+            task_id
+            for task_id, task in pending_validations.items()
+            if task["expires_at"] <= now
+        ]
+        for task_id in expired_ids:
+            pending_validations.pop(task_id, None)
+        pending_validations[validation_id] = {
+            "session_id": session_id,
+            "response": extract_diagnosis(response_text),
+            "expires_at": now + VALIDATION_TTL_SECONDS,
+        }
+    return validation_id
+
+
+def consume_pending_validation(session_id: str, validation_id: str) -> str:
+    """Return and remove a validation task, enforcing its session ownership."""
+    with pending_validations_lock:
+        validation = pending_validations.get(validation_id)
+        if validation is None:
+            raise HTTPException(
+                status_code=404,
+                detail="The validation task was not found or has already been completed.",
+            )
+        if validation["expires_at"] <= time.time():
+            pending_validations.pop(validation_id, None)
+            raise HTTPException(status_code=404, detail="The validation task has expired.")
+        if validation["session_id"] != session_id:
+            raise HTTPException(
+                status_code=403,
+                detail="This validation task does not belong to the current session.",
+            )
+        pending_validations.pop(validation_id)
+    return validation["response"]
+
 @app.get("/", response_class=HTMLResponse)
 async def index(request: Request):
     """Serve the main HTML page"""
@@ -89,7 +167,9 @@ async def index(request: Request):
 @app.get("/health")
 def health_check():
     """Health check endpoint for Docker health checks"""
-    return {"status": "healthy"}
+    api_key = os.getenv("openai_api_key", "").strip()
+    model_configured = bool(api_key and api_key != "replace-with-your-proxy-key")
+    return {"status": "healthy", "model_configured": model_configured}
 
 @app.post("/chat")
 def chat(
@@ -103,30 +183,40 @@ def chat(
         session_id = str(uuid.uuid4())
     
     try:
-        response_data = process_query(request.query)
+        # 检查模型 API 凭证
+        ensure_model_credentials()
+        # response_data['messages'] 是按时间顺序保存的完整对话消息列表
+        # 进行查询处理
+        response_data = process_query(request.query, session_id=session_id)
         response_text = response_data['messages'][-1].content
         
         # Set session cookie
         response.set_cookie(key="session_id", value=session_id)
 
-        # Check if the agent is skin lesion segmentation and find the image path
+        # 构建返回结果
         result = {
             "status": "success",
             "response": response_text, 
             "agent": response_data["agent_name"]
         }
+
+        validation_id = remember_pending_validation(session_id, response_data, response_text)
+        if validation_id:
+            result["validation_id"] = validation_id
         
-        # If it's the skin lesion segmentation agent, check for output image
+        # 检查是否是皮肤病变分割智能体，且是否有输出图像
         if response_data["agent_name"] == "SKIN_LESION_AGENT, HUMAN_VALIDATION":
             segmentation_path = os.path.join(SKIN_LESION_OUTPUT, "segmentation_plot.png")
             if os.path.exists(segmentation_path):
-                result["result_image"] = f"/uploads/skin_lesion_output/segmentation_plot.png"
+                result["result_image"] = "/uploads/skin_lesion_output/segmentation_plot.png"
             else:
                 print("Skin Lesion Output path does not exist.")
         
         return result
+    except HTTPException:
+        raise
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        raise_model_error(e)
 
 @app.post("/upload")
 async def upload_image(
@@ -162,6 +252,8 @@ async def upload_image(
     # Generate session ID for cookie if it doesn't exist
     if not session_id:
         session_id = str(uuid.uuid4())
+
+    ensure_model_credentials()
     
     # Save file securely
     filename = secure_filename(f"{uuid.uuid4()}_{image.filename}")
@@ -171,7 +263,7 @@ async def upload_image(
     
     try:
         query = {"text": text, "image": file_path}
-        response_data = process_query(query)
+        response_data = process_query(query, session_id=session_id)
         response_text = response_data['messages'][-1].content
 
         # Set session cookie
@@ -183,12 +275,16 @@ async def upload_image(
             "response": response_text, 
             "agent": response_data["agent_name"]
         }
+
+        validation_id = remember_pending_validation(session_id, response_data, response_text)
+        if validation_id:
+            result["validation_id"] = validation_id
         
         # If it's the skin lesion segmentation agent, check for output image
         if response_data["agent_name"] == "SKIN_LESION_AGENT, HUMAN_VALIDATION":
             segmentation_path = os.path.join(SKIN_LESION_OUTPUT, "segmentation_plot.png")
             if os.path.exists(segmentation_path):
-                result["result_image"] = f"/uploads/skin_lesion_output/segmentation_plot.png"
+                result["result_image"] = "/uploads/skin_lesion_output/segmentation_plot.png"
             else:
                 print("Skin Lesion Output path does not exist.")
         
@@ -199,47 +295,51 @@ async def upload_image(
             print(f"Failed to remove temporary file: {str(e)}")
         
         return result
+    except HTTPException:
+        raise
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        raise_model_error(e)
 
 @app.post("/validate")
 def validate_medical_output(
     response: Response,
     validation_result: str = Form(...), 
+    validation_id: str = Form(...),
     comments: Optional[str] = Form(None),
     session_id: Optional[str] = Cookie(None)
 ):
     """Handle human validation for medical AI outputs."""
-    # Generate session ID for cookie if it doesn't exist
+    # A validation task must be created by /chat or /upload first.
     if not session_id:
-        session_id = str(uuid.uuid4())
+        raise HTTPException(status_code=400, detail="No active session is available for this validation task.")
+
+    normalized_result = validation_result.strip().lower()
+    if normalized_result not in {"yes", "no"}:
+        raise HTTPException(status_code=400, detail="validation_result must be either 'yes' or 'no'.")
 
     try:
         # Set session cookie
         response.set_cookie(key="session_id", value=session_id)
-        
-        # Re-run the agent decision system with the validation input
-        validation_query = f"Validation result: {validation_result}"
-        if comments:
-            validation_query += f" Comments: {comments}"
-        
-        response_data = process_query(validation_query)
 
-        if validation_result.lower() == 'yes':
+        original_response = consume_pending_validation(session_id, validation_id)
+
+        if normalized_result == 'yes':
             return {
                 "status": "validated",
                 "message": "**Output confirmed by human validator:**",
-                "response": response_data['messages'][-1].content
+                "response": original_response
             }
         else:
             return {
                 "status": "rejected",
                 "comments": comments,
                 "message": "**Output requires further review:**",
-                "response": response_data['messages'][-1].content
+                "response": original_response
             }
+    except HTTPException:
+        raise
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        raise_model_error(e)
 
 @app.post("/transcribe")
 async def transcribe_audio(audio: UploadFile = File(...)):

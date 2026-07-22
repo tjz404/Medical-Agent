@@ -6,8 +6,8 @@ It dynamically routes user queries to the appropriate agent based on content and
 """
 
 import json
-from typing import Dict, List, Optional, Any, Literal, TypedDict, Union, Annotated
-from langchain_core.messages import HumanMessage, AIMessage, SystemMessage, BaseMessage
+from typing import Dict, Optional, Any, Literal, TypedDict, Union, Annotated
+from langchain_core.messages import HumanMessage, AIMessage, SystemMessage
 from langchain_core.prompts import ChatPromptTemplate
 from langchain_core.output_parsers import JsonOutputParser
 from langchain_core.runnables import RunnablePassthrough
@@ -21,9 +21,6 @@ from agents.guardrails.local_guardrails import LocalGuardrails
 
 from langgraph.checkpoint.memory import MemorySaver
 
-import cv2
-import numpy as np
-
 from config import Config
 
 load_dotenv()
@@ -34,14 +31,37 @@ config = Config()
 # Initialize memory
 memory = MemorySaver()
 
-# Specify a thread
-thread_config = {"configurable": {"thread_id": "1"}}
+# 已修复：检查点使用 HTTP 会话 ID 隔离，避免不同用户共享医疗对话状态。
 
+IMAGE_AGENT_BY_TYPE = {
+    "BRAIN MRI SCAN": "BRAIN_TUMOR_AGENT",
+    "CHEST X-RAY": "CHEST_XRAY_AGENT",
+    "SKIN LESION": "SKIN_LESION_AGENT",
+}
+
+
+def extract_input_text(current_input) -> str:
+    """Extract user text while keeping downstream text agents type-safe."""
+    # 统一文本边界，防止包含图片路径的字典进入 RAG 或 Web Search。
+    if isinstance(current_input, str):
+        return current_input
+    if isinstance(current_input, dict):
+        text = current_input.get("text", "")
+        return text if isinstance(text, str) else ""
+    return ""
+
+
+def select_low_confidence_route(has_image: bool, image_type: Optional[str]) -> str:
+    """Choose a conservative fallback without sending image dictionaries to text agents."""
+    # 图片优先交给已识别的视觉 Agent；其余情况回退到通用对话。
+    if has_image:
+        return IMAGE_AGENT_BY_TYPE.get(image_type, "CONVERSATION_AGENT")
+    return "CONVERSATION_AGENT"
 
 # Agent that takes the decision of routing the request further to correct task specific agent
 class AgentConfig:
     """Configuration settings for the agent decision system."""
-    
+
     # Decision model
     DECISION_MODEL = "gpt-4o"  # or whichever model you prefer
     
@@ -65,11 +85,10 @@ class AgentConfig:
     6. SKIN_LESION_AGENT - For analysis of skin lesion images to classify them as benign or malignant.
 
     Make your decision based on these guidelines:
-    - If the user has not uploaded any image, always route to the conversation agent.
-    - If the user uploads a medical image, decide which medical vision agent is appropriate based on the image type and the user's query. If the image is uploaded without a query, always route to the correct medical vision agent based on the image type.
-    - If the user asks about recent medical developments or current health situations, use the web search pocessor agent.
-    - If the user asks specific medical knowledge questions, use the RAG agent.
-    - For general conversation, greetings, or non-medical questions, use the conversation agent. But if image is uploaded, always go to the medical vision agents first.
+    - First, if the user uploads a medical image, route to the matching medical vision agent based on the image type. This takes priority over all text routes.
+    - Otherwise, if the user asks about recent medical developments or current health situations, use the web search processor agent.
+    - Otherwise, if the user asks a specific medical knowledge question, use the RAG agent.
+    - Use the conversation agent only for general conversation, greetings, non-medical questions, or requests that do not fit the specialized agents above.
 
     You must provide your answer in JSON format with the following structure:
     {{
@@ -84,7 +103,6 @@ class AgentConfig:
 
 class AgentState(MessagesState):
     """State maintained across the workflow."""
-    # messages: List[BaseMessage]  # Conversation history
     agent_name: Optional[str]  # Current active agent
     current_input: Optional[Union[str, Dict]]  # Input to be processed
     has_image: bool  # Whether the current input contains an image
@@ -94,7 +112,23 @@ class AgentState(MessagesState):
     retrieval_confidence: float  # Confidence in retrieval (for RAG agent)
     bypass_routing: bool  # Flag to bypass agent routing for guardrails
     insufficient_info: bool  # Flag indicating RAG response has insufficient information
-
+    # 已修复：路由节点只通过 AgentState 已声明字段传递下一节点。
+    route_target: Optional[str]  # Next graph node selected by a routing node
+'''
+| 字段 | 含义 | 谁写入/使用 |
+|---|---|---|
+| `messages` | 对话历史，继承自 LangGraph 的 `MessagesState` | 本轮开始加入 `HumanMessage`，输出护栏完成后加入 `AIMessage` |
+| `agent_name` | 本轮最终经过的 Agent 名称 | 路由和各 Agent 更新，例如 `RAG_AGENT`、`CHEST_XRAY_AGENT, HUMAN_VALIDATION` |
+| `current_input` | 本轮原始用户咨询输入 | 文本字符串，或包含 `text`、`image` 的字典 |
+| `has_image` | 本轮输入是否包含图片 | `analyze_input()` 根据 `current_input` 判断 |
+| `image_type` | 图片分类结果 | 可能为 `BRAIN MRI SCAN`、`CHEST X-RAY`、`SKIN LESION`、`OTHER`、`NON-MEDICAL` |
+| `output` | 当前 Agent 刚生成、尚待后续处理的响应 | 供人工验证提示和输出护栏使用；实际通常是 `AIMessage`，当前类型注解不准确 |
+| `needs_human_validation` | 医学图像诊断是否需要人工确认 | 三个图像 Agent 设置为 `True`，普通对话和 RAG 通常为 `False` |
+| `retrieval_confidence` | RAG 检索可信度 | RAG Agent 写入；低于 `0.40` 时转 Web Search |
+| `bypass_routing` | 输入被护栏拦截后是否跳过正常 Agent 路由 | 输入不安全时设置为 `True` |
+| `insufficient_info` | RAG 是否认为资料不足 | 为 `True` 时转 Web Search |
+| `route_target` | 条件路由选出的下一节点 | 路由节点写入，条件边读取 |
+'''
 
 class AgentDecision(TypedDict):
     """Output structure for the decision agent."""
@@ -104,11 +138,18 @@ class AgentDecision(TypedDict):
 
 
 def create_agent_graph():
-    """Create and configure the LangGraph for agent orchestration."""
+    """Create and configure the LangGraph for agent orchestration.
+    1. 初始化 guardrails
+    2. 初始化“路由决策链”
+    3. 注册各个图节点
+    4. 注册节点之间的边并 compile
 
+    """
+    # 1. 初始化 guardrails
     # Initialize guardrails with the same LLM used elsewhere
     guardrails = LocalGuardrails(config.rag.llm)
 
+    # 2. 初始化“路由决策链”
     # LLM
     decision_model = config.agent_decision.llm
     
@@ -123,20 +164,19 @@ def create_agent_graph():
     
     # Create the decision chain
     decision_chain = decision_prompt | decision_model | json_parser
-    
+    # 这里只是定义了“路由决策链”，真正执行在 route_to_agent() 中
+
+
     # Define graph state transformations
+    # 3. 注册各个图节点（analyze_input、check_if_bypassing、route_to_agent等都是后面的节点函数）
     def analyze_input(state: AgentState) -> AgentState:
         """Analyze the input to detect images and determine input type."""
         current_input = state["current_input"]
         has_image = False
         image_type = None
-        
+
         # Get the text from the input
-        input_text = ""
-        if isinstance(current_input, str):
-            input_text = current_input
-        elif isinstance(current_input, dict):
-            input_text = current_input.get("text", "")
+        input_text = extract_input_text(current_input)
         
         # Check input through guardrails if text is present
         if input_text:
@@ -182,11 +222,7 @@ def create_agent_graph():
         image_type = state["image_type"]
         
         # Prepare input for decision model
-        input_text = ""
-        if isinstance(current_input, str):
-            input_text = current_input
-        elif isinstance(current_input, dict):
-            input_text = current_input.get("text", "")
+        input_text = extract_input_text(current_input)
         
         # Create context from recent conversation history (last 3 messages)
         recent_context = ""
@@ -195,8 +231,10 @@ def create_agent_graph():
                 recent_context += f"User: {msg.content}\n"
             elif isinstance(msg, AIMessage):
                 recent_context += f"Assistant: {msg.content}\n"
-        
+
+
         # Combine everything for the decision input
+        #
         decision_input = f"""
         User query: {input_text}
 
@@ -209,23 +247,19 @@ def create_agent_graph():
         Based on this information, which agent should handle this query?
         """
         
-        # Make the decision
+
+        # 执行路由决策链
         decision = decision_chain.invoke({"input": decision_input})
 
         # Decided agent
         print(f"Decision: {decision['agent']}")
         
-        # Update state with decision
-        updated_state = {
-            **state,
-            "agent_name": decision["agent"],
-        }
-        
-        # Route based on agent name and confidence
+        # 低置信度只做保守回退，不再误用“人工验证”概念或无条件进入 RAG。
         if decision["confidence"] < AgentConfig.CONFIDENCE_THRESHOLD:
-            return {"agent_state": updated_state, "next": "needs_validation"}
+            route_target = select_low_confidence_route(has_image, image_type)
+            return {"agent_name": route_target, "route_target": route_target}
         
-        return {"agent_state": updated_state, "next": decision["agent"]}
+        return {"agent_name": decision["agent"], "route_target": decision["agent"]}
 
     # Define agent execution functions (these will be implemented in their respective modules)
     def run_conversation_agent(state: AgentState) -> AgentState:
@@ -237,11 +271,7 @@ def create_agent_graph():
         current_input = state["current_input"]
         
         # Prepare input for decision model
-        input_text = ""
-        if isinstance(current_input, str):
-            input_text = current_input
-        elif isinstance(current_input, dict):
-            input_text = current_input.get("text", "")
+        input_text = extract_input_text(current_input)
         
         # Create context from recent conversation history
         recent_context = ""
@@ -330,7 +360,7 @@ def create_agent_graph():
         rag_agent = MedicalRAG(config)
         
         messages = state["messages"]
-        query = state["current_input"]
+        query = extract_input_text(state["current_input"])
         rag_context_limit = config.rag.context_limit
 
         recent_context = ""
@@ -416,7 +446,8 @@ def create_agent_graph():
 
         web_search_processor = WebSearchProcessorAgent(config)
 
-        processed_response = web_search_processor.process_web_search_results(query=state["current_input"], chat_history=recent_context)
+        query = extract_input_text(state["current_input"])
+        processed_response = web_search_processor.process_web_search_results(query=query, chat_history=recent_context)
 
         # print("######### DEBUG WEB SEARCH:", processed_response)
         
@@ -516,8 +547,8 @@ def create_agent_graph():
     def handle_human_validation(state: AgentState) -> Dict:
         """Prepare for human validation if needed."""
         if state.get("needs_human_validation", False):
-            return {"agent_state": state, "next": "human_validation", "agent": "HUMAN_VALIDATION"}
-        return {"agent_state": state, "next": END}
+            return {"route_target": "human_validation"}
+        return {"route_target": "apply_guardrails"}
     
     def perform_human_validation(state: AgentState) -> AgentState:
         """Handle human validation process."""
@@ -538,49 +569,20 @@ def create_agent_graph():
     # Check output through guardrails
     def apply_output_guardrails(state: AgentState) -> AgentState:
         """Apply output guardrails to the generated response."""
-        output = state["output"]
-        current_input = state["current_input"]
+        output = state["output"]        # ai生成内容
+        current_input = state["current_input"]  # 用户输入
 
         # Check if output is valid
+        # 空消息或非字符串或非AIMessage类型，直接返回state（不进行guardrails检查）
         if not output or not isinstance(output, (str, AIMessage)):
             return state
-
+        # 如果output是AIMessage类型，提取content属性（实际的文本内容）
         output_text = output if isinstance(output, str) else output.content
-        
-        # If the last message was a human validation message
-        if "Human Validation Required" in output_text:
-            # Check if the current input is a human validation response
-            validation_input = ""
-            if isinstance(current_input, str):
-                validation_input = current_input
-            elif isinstance(current_input, dict):
-                validation_input = current_input.get("text", "")
-            
-            # If validation input exists
-            if validation_input.lower().startswith(('yes', 'no')):
-                # Add the validation result to the conversation history
-                validation_response = HumanMessage(content=f"Validation Result: {validation_input}")
-                
-                # If validation is 'No', modify the output
-                if validation_input.lower().startswith('no'):
-                    fallback_message = AIMessage(content="The previous medical analysis requires further review. A healthcare professional has flagged potential inaccuracies.")
-                    return {
-                        **state,
-                        "messages": [validation_response, fallback_message],
-                        "output": fallback_message
-                    }
-                
-                return {
-                    **state,
-                    "messages": validation_response
-                }
+
+        # Human Yes/No validation is handled separately by app.py's /validate endpoint.
         
         # Get the original input text
-        input_text = ""
-        if isinstance(current_input, str):
-            input_text = current_input
-        elif isinstance(current_input, dict):
-            input_text = current_input.get("text", "")
+        input_text = extract_input_text(current_input)
         
         # Apply output sanitization
         sanitized_output = guardrails.check_output(output_text, input_text)
@@ -595,11 +597,12 @@ def create_agent_graph():
             "output": sanitized_message
         }
 
-    
+    # 1. 建一个空的车间，告诉车间我们要用哪种笔记本（State）
     # Create the workflow graph
     workflow = StateGraph(AgentState)
     
     # Add nodes for each step
+    # 2. add_node("工位名字"/节点编号/名称, 对应的函数)
     workflow.add_node("analyze_input", analyze_input)
     workflow.add_node("route_to_agent", route_to_agent)
     workflow.add_node("CONVERSATION_AGENT", run_conversation_agent)
@@ -613,57 +616,64 @@ def create_agent_graph():
     workflow.add_node("apply_guardrails", apply_output_guardrails)
     
     # Define the edges (workflow connections)
+    # 3. 制定state的传递路线（连线）
+    # 从analyze_input输入护栏 + 图片识别开始，根据条件判断是否绕过guardrails
     workflow.set_entry_point("analyze_input")
-    # workflow.add_edge("analyze_input", "route_to_agent")
-    # Add conditional routing for guardrails bypass
+
+    # 在流水线上建一个“带有条件判断的分叉路口”
+    # workflow.add_conditional_edges(起点工位, 裁判函数, 路线映射表)
     workflow.add_conditional_edges(
-        "analyze_input",
-        check_if_bypassing,
+        "analyze_input",    # 执行后根据条件判断
+        check_if_bypassing, # 该“裁判”函数return一个字符串
         {
             "apply_guardrails": "apply_guardrails",
             "route_to_agent": "route_to_agent"
-        }
-    )
+        }                   # 路线映射表：根据“裁判”函数return的字符串
+    )                       # 选择不同的路线（下一个工位）
     
     # Connect decision router to agents
+    # 一个更大的分叉路口route_to_agent，路由给不同的agents
     workflow.add_conditional_edges(
         "route_to_agent",
-        lambda x: x["next"],
+        lambda x: x["route_target"],
         {
             "CONVERSATION_AGENT": "CONVERSATION_AGENT",
             "RAG_AGENT": "RAG_AGENT",
             "WEB_SEARCH_PROCESSOR_AGENT": "WEB_SEARCH_PROCESSOR_AGENT",
             "BRAIN_TUMOR_AGENT": "BRAIN_TUMOR_AGENT",
             "CHEST_XRAY_AGENT": "CHEST_XRAY_AGENT",
-            "SKIN_LESION_AGENT": "SKIN_LESION_AGENT",
-            "needs_validation": "RAG_AGENT"  # Default to RAG if confidence is low
+            "SKIN_LESION_AGENT": "SKIN_LESION_AGENT"
         }
     )
     
-    # Connect agent outputs to validation check
+    # Connect agent outputs to validation check（人工验证）
     workflow.add_edge("CONVERSATION_AGENT", "check_validation")
     # workflow.add_edge("RAG_AGENT", "check_validation")
     workflow.add_edge("WEB_SEARCH_PROCESSOR_AGENT", "check_validation")
+    # RAG_AGENT根据置信度路由给不同的agents
     workflow.add_conditional_edges("RAG_AGENT", confidence_based_routing)
     workflow.add_edge("BRAIN_TUMOR_AGENT", "check_validation")
     workflow.add_edge("CHEST_XRAY_AGENT", "check_validation")
     workflow.add_edge("SKIN_LESION_AGENT", "check_validation")
 
+    # 如果有人工验证，完成后路由到护栏节点（依据后面的条件判断是否需要验证）
     workflow.add_edge("human_validation", "apply_guardrails")
+    # 护栏节点后路由到结束节点
     workflow.add_edge("apply_guardrails", END)
     
     workflow.add_conditional_edges(
         "check_validation",
-        lambda x: x["next"],
+        lambda x: x["route_target"],
         {
             "human_validation": "human_validation",
-            END: "apply_guardrails"  # Route to guardrails instead of END
+            "apply_guardrails": "apply_guardrails"
         }
     )
     
     # workflow.add_edge("human_validation", END)
     
-    # Compile the graph
+    # 使用 MemorySaver 编译工作流。后续调用 graph.invoke() 时，LangGraph 会根据
+    # thread_id 读取并更新对应会话的检查点，因此调用方不需要手动传入对话历史。
     return workflow.compile(checkpointer=memory)
 
 
@@ -679,56 +689,67 @@ def init_agent_state() -> AgentState:
         "needs_human_validation": False,
         "retrieval_confidence": 0.0,
         "bypass_routing": False,
-        "insufficient_info": False
+        "insufficient_info": False,
+        "route_target": None
     }
 
 
-def process_query(query: Union[str, Dict], conversation_history: List[BaseMessage] = None) -> str:
+def build_thread_config(session_id: str) -> Dict:
+    """
+    Build an isolated LangGraph checkpoint namespace for one HTTP session.
+    每个 HTTP 会话使用独立 thread_id，防止检查点中的医疗对话串线。
+    """
+    if not session_id:
+        raise ValueError("session_id is required")
+    return {"configurable": {"thread_id": session_id}}
+
+
+def process_query(
+    query: Union[str, Dict],
+    *,
+    session_id: str,
+) -> Dict:
     """
     Process a user query through the agent decision system.
     
     Args:
         query: User input (text string or dict with text and image)
-        conversation_history: Optional list of previous messages, NOT NEEDED ANYMORE since the state saves the conversation history now
-        
+        session_id: HTTP session identifier used to isolate LangGraph checkpoint state
+
     Returns:
         Response from the appropriate agent
+
+    LangGraph 的 Checkpointer 会根据 session_id 对应的 thread_id 自动恢复并保存
+    对话状态，因此这里不再接收 conversation_history 参数。
     """
-    # Initialize the graph
+    # 创建并编译 Agent 工作流。
     graph = create_agent_graph()
 
-    # # Save Graph Flowchart
+    # 调试时可取消下面代码的注释，将工作流保存为 assets/graph.png。
+    # import cv2
+    # import numpy as np
     # image_bytes = graph.get_graph().draw_mermaid_png()
     # decoded = cv2.imdecode(np.frombuffer(image_bytes, np.uint8), -1)
     # cv2.imwrite("./assets/graph.png", decoded)
-    # print("Graph flowchart saved in assets.")
-    
-    # Initialize state
+
+    # 初始化本轮状态，并保留原始输入供路由和图片分析节点读取。
     state = init_agent_state()
-    # if conversation_history:
-    #     state["messages"] = conversation_history
-    
-    # Add the current query
     state["current_input"] = query
 
-    # To handle image upload case
+    # 图片请求的原始字典仍保存在 current_input 中；messages 中放入文本描述，
+    # 避免把包含图片路径的字典直接传给只接受文本的消息和 Agent。
     if isinstance(query, dict):
         query = query.get("text", "") + ", user uploaded an image for diagnosis."
-    
+
+    # MessagesState 会把这条新消息与 Checkpointer 恢复出的历史消息合并。
     state["messages"] = [HumanMessage(content=query)]
 
-    # result = graph.invoke(state, thread_config)
-    result = graph.invoke(state, thread_config)
-    # print("######### DEBUG 4:", result)
-    # state["messages"] = [result["messages"][-1].content]
+    # session_id 被转换为 thread_id，用来隔离不同 HTTP 会话的检查点状态。
+    result = graph.invoke(state, build_thread_config(session_id))
 
-    # Keep history to reasonable size (ANOTHER OPTION: summarize and store before truncating history)
-    if len(result["messages"]) > config.max_conversation_history:  # Keep last config.max_conversation_history messages
-        result["messages"] = result["messages"][-config.max_conversation_history:]
-
-    # visualize conversation history in console
-    for m in result["messages"]:
+    # 打印到服务端控制台，调试用。
+    for m in result["messages"][-config.max_conversation_history:]:
         m.pretty_print()
-    
-    # Add the response to conversation history
+
+    # Agent 的回复已由图节点写入 messages，并在 graph.invoke() 中保存到检查点。
     return result

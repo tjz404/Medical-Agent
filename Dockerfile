@@ -1,5 +1,5 @@
 # Base image with Python 3.11
-FROM python:3.11-slim
+FROM python:3.11-slim-trixie
 
 # Set working directory
 WORKDIR /app
@@ -7,11 +7,13 @@ WORKDIR /app
 # Install system dependencies
 RUN apt-get update && \
     apt-get install -y --no-install-recommends \
+    curl \
     ffmpeg \
     build-essential \
     # OpenCV dependencies
-    libgl1-mesa-glx \
-    libglib2.0-0 \
+    # Debian trixie
+    libgl1 \
+    libglib2.0-0t64 \
     libsm6 \
     libxrender1 \
     libxext6 \
@@ -27,8 +29,13 @@ RUN apt-get update && \
 # Copy requirements first to leverage Docker cache
 COPY requirements.txt .
 
-# Install Python dependencies
-RUN pip install --no-cache-dir -r requirements.txt
+# Install CPU-only PyTorch first. The exact pins also satisfy requirements.txt,
+# preventing pip from replacing them with CUDA-enabled wheels.
+RUN pip install --no-cache-dir \
+    --index-url https://download.pytorch.org/whl/cpu \
+    torch==2.7.0 torchvision==0.22.0 && \
+    pip install --no-cache-dir -r requirements.txt && \
+    python -c "import torch; assert torch.version.cuda is None; print('PyTorch CPU:', torch.__version__)"
 
 # Copy application code
 COPY . .

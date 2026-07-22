@@ -103,10 +103,11 @@ class LocalGuardrails:
         self.input_guardrail_chain = (
             self.input_check_prompt 
             | self.llm 
-            | StrOutputParser()
+            | StrOutputParser()     # LLM 返回的对象不是原生 str，是框架封装的 AIMessage 对象。
         )
         
         # Create the output guardrails chain
+        # 输出安全检查链，检查模型输出是否符合安全要求
         self.output_guardrail_chain = (
             self.output_check_prompt 
             | self.llm 
@@ -148,6 +149,7 @@ class LocalGuardrails:
         # Convert AIMessage to string if necessary
         output_text = output if isinstance(output, str) else output.content
         
+        # 额外调用一次 LLM，让它检查输出是否符合安全要求
         result = self.output_guardrail_chain.invoke({
             "output": output_text,
             "user_input": user_input
