@@ -397,8 +397,14 @@
                 previewImage.src = '';
             });
             
-            // Clear chat (only visual)
-            clearChatBtn.addEventListener('click', function() {
+            // Clear both the server-side conversation and the visible messages
+            clearChatBtn.addEventListener('click', async function() {
+                const response = await fetch('/conversation/clear', {
+                    method: 'POST',
+                    credentials: 'include'
+                });
+                if (!response.ok) return;
+
                 displayMessages = [];
                 chatBody.innerHTML = `
                     <div class="message assistant-message">

@@ -161,8 +161,16 @@ def consume_pending_validation(session_id: str, validation_id: str) -> str:
 
 @app.get("/", response_class=HTMLResponse)
 async def index(request: Request):
-    """Serve the main HTML page"""
-    return templates.TemplateResponse("index.html", {"request": request})
+    """Serve the main HTML page with a fresh conversation."""
+    response = templates.TemplateResponse("index.html", {"request": request})
+    response.delete_cookie("session_id")
+    return response
+
+
+@app.post("/conversation/clear", status_code=204)
+def clear_conversation(response: Response):
+    """Start a fresh conversation on the next query."""
+    response.delete_cookie("session_id")
 
 @app.get("/health")
 def health_check():
