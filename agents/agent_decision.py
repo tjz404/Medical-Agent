@@ -352,10 +352,13 @@ def create_agent_graph():
         }
     
     def run_rag_agent(state: AgentState) -> AgentState:
-        """Handle medical knowledge queries using RAG."""
-        # Initialize the RAG agent
+        """
+        Handle medical knowledge queries using RAG.
+        输出是更新后的AgentState
+        """
+        # Initialize the RAG agent，整理信息，只保留最近的context_limit条消息
 
-        print(f"Selected agent: RAG_AGENT")
+        print("Selected agent: RAG_AGENT")
 
         rag_agent = MedicalRAG(config)
         
@@ -372,6 +375,7 @@ def create_agent_graph():
                 # print("######### DEBUG 2:", msg)
                 recent_context += f"Assistant: {msg.content}\n"
 
+        # 根据问题和对话记录，调用RAG模型执行查询
         response = rag_agent.process_query(query, chat_history=recent_context)
         retrieval_confidence = response.get("confidence", 0.0)  # Default to 0.0 if not provided
 
@@ -429,7 +433,7 @@ def create_agent_graph():
     def run_web_search_processor_agent(state: AgentState) -> AgentState:
         """Handles web search results, processes them with LLM, and generates a refined response."""
 
-        print(f"Selected agent: WEB_SEARCH_PROCESSOR_AGENT")
+        print("Selected agent: WEB_SEARCH_PROCESSOR_AGENT")
         print("[WEB_SEARCH_PROCESSOR_AGENT] Processing Web Search Results...")
         
         messages = state["messages"]

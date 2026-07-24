@@ -22,8 +22,9 @@ import argparse
 parser = argparse.ArgumentParser(description="Process some command-line arguments.")
 
 # Add arguments
-parser.add_argument("--file", type=str, required=False, help="Enter file path to ingest")
-parser.add_argument("--dir", type=str, required=False, help="Enter directory path of files to ingest")
+source = parser.add_mutually_exclusive_group(required=True)
+source.add_argument("--file", type=str, help="Enter file path to ingest")
+source.add_argument("--dir", type=str, help="Enter directory path of files to ingest")
 
 # Parse arguments
 args = parser.parse_args()
@@ -49,7 +50,12 @@ def data_ingestion():
 
     print("Ingestion result:", json.dumps(result, indent=2))
 
-    return result["success"]
+    return (
+        result.get("success", False)
+        and result.get("documents_ingested", 0) > 0
+        and result.get("chunks_processed", 0) > 0
+        and result.get("failed_documents", 0) == 0
+    )
 
 # Run tests
 if __name__ == "__main__":
@@ -60,3 +66,6 @@ if __name__ == "__main__":
     
     if ingestion_success:
         print("\nSuccessfully ingested the documents.")
+    else:
+        print("\nDocument ingestion failed.", file=sys.stderr)
+        sys.exit(1)
