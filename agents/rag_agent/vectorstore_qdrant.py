@@ -25,6 +25,7 @@ class VectorStore:
         self.vector_search_type = config.rag.vector_search_type
         self.vectorstore_local_path = config.rag.vector_local_path
         self.docstore_local_path = config.rag.doc_local_path
+        self.fastembed_cache_path = os.getenv("FASTEMBED_CACHE_PATH", "./data/fastembed_cache")
 
         # Use the singleton client instead of creating a new one
         # self.client = QdrantClientManager.get_client(config)
@@ -68,7 +69,10 @@ class VectorStore:
             raise ValueError(f"Collection {self.collection_name} does not exist")
             
         # Setup sparse embeddings
-        sparse_embeddings = FastEmbedSparse(model_name="Qdrant/bm25")
+        sparse_embeddings = FastEmbedSparse(
+            model_name="Qdrant/bm25",
+            cache_dir=self.fastembed_cache_path,
+        )
         
         # Initialize vector store
         qdrant_vectorstore = QdrantVectorStore(
@@ -122,7 +126,10 @@ class VectorStore:
             )
         
         # Setup sparse embeddings
-        sparse_embeddings = FastEmbedSparse(model_name="Qdrant/bm25")
+        sparse_embeddings = FastEmbedSparse(
+            model_name="Qdrant/bm25",
+            cache_dir=self.fastembed_cache_path,
+        )
         
         # Check if collection exists, create if it doesn't
         collection_exists = self._does_collection_exist()
