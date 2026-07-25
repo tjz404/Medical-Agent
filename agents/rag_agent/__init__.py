@@ -28,7 +28,7 @@ class MedicalRAG:
         self.doc_parser = MedicalDocParser()
         self.content_processor = ContentProcessor(config)
         self.vector_store = VectorStore(config)
-        self.reranker = Reranker(config)
+        self.reranker = None
         self.query_expander = QueryExpander(config)
         self.response_generator = ResponseGenerator(config)
         self.parsed_content_dir = self.config.rag.parsed_content_dir
@@ -196,7 +196,9 @@ class MedicalRAG:
 
             # Step 3: Rerank the retrieved documents if we have a reranker and enough documents
             self.logger.info(f"3. Reranking the retrieved documents")
-            if self.reranker and len(retrieved_documents) > 1:
+            if len(retrieved_documents) > 1:
+                if self.reranker is None:
+                    self.reranker = Reranker(self.config)
                 reranked_documents, reranked_top_k_picture_paths = self.reranker.rerank(query, retrieved_documents, self.parsed_content_dir)
                 self.logger.info(f"   Reranked retrieved documents and chose top {len(reranked_documents)}")
                 self.logger.info(f"   Found {len(reranked_top_k_picture_paths)} referenced images")
