@@ -11,7 +11,6 @@ from docling.datamodel.pipeline_options import (
     smolvlm_picture_description
 )
 from docling.document_converter import DocumentConverter, PdfFormatOption
-from docling_core.types.doc import PictureItem, TableItem
 
 class MedicalDocParser:
     """
@@ -25,10 +24,10 @@ class MedicalDocParser:
             self,
             document_path: str,
             output_dir: str,
-            image_resolution_scale: float = 2.0,
-            do_ocr: bool = True,
+            image_resolution_scale: float = 1.0,
+            do_ocr: bool = False,
             do_tables: bool = True,
-            do_formulas: bool = True,
+            do_formulas: bool = False,
             do_picture_desc: bool = False
         ) -> Tuple[Any, List[str]]:
         """
@@ -52,7 +51,7 @@ class MedicalDocParser:
         
         # Configure pipeline options
         pipeline_options = PdfPipelineOptions(
-            generate_page_images=True,
+            generate_page_images=False,
             generate_picture_images=True,
             images_scale=image_resolution_scale,
             do_ocr=do_ocr,
@@ -60,9 +59,11 @@ class MedicalDocParser:
             do_formula_enrichment=do_formulas,
             do_picture_description=do_picture_desc
         )
+        if artifacts_path := os.getenv("DOCLING_ARTIFACTS_PATH"):
+            pipeline_options.artifacts_path = Path(artifacts_path)
         
         # Set table structure mode
-        pipeline_options.table_structure_options.mode = TableFormerMode.ACCURATE    # Can choose between FAST and ACCURATE
+        pipeline_options.table_structure_options.mode = TableFormerMode.FAST
         
         # Initialize document converter
         converter = DocumentConverter(
@@ -72,43 +73,16 @@ class MedicalDocParser:
         # Convert document
         conversion_res = converter.convert(document_path)
         
-        # Get document filename
-        doc_filename = conversion_res.input.file.stem
-        
-        # Save page images
-        for page_no, page in conversion_res.document.pages.items():
-            page_image_filename = output_dir_path / f"{doc_filename}-{page_no}.png"
-            with page_image_filename.open("wb") as fp:
-                page.image.pil_image.save(fp, format="PNG")
-        
-        # Save images of figures and tables
-        table_counter = 0
-        picture_counter = 0
-        image_paths = []
-        
-        for element, _level in conversion_res.document.iterate_items():
-            if isinstance(element, TableItem):
-                table_counter += 1
-                element_image_filename = output_dir_path / f"{doc_filename}-table-{table_counter}.png"
-                with element_image_filename.open("wb") as fp:
-                    element.get_image(conversion_res.document).save(fp, "PNG")
-                    
-            if isinstance(element, PictureItem):
-                picture_path = f"{doc_filename}-picture-{picture_counter}.png"
-                element_image_filename = output_dir_path / picture_path
-                with element_image_filename.open("wb") as fp:
-                    element.get_image(conversion_res.document).save(fp, "PNG")
-                
-                # Add path to the list of images
-                image_paths.append(str(element_image_filename))
-                picture_counter += 1
-        
         # Extract images for summarization
         images = []
-        for picture in conversion_res.document.pictures:
-            ref = picture.get_ref().cref
+        for picture_counter, picture in enumerate(conversion_res.document.pictures):
             image = picture.image
             if image:
                 images.append(str(image.uri))
+                if image.pil_image:
+                    image.pil_image.save(
+                        output_dir_path / f"{conversion_res.input.file.stem}-picture-{picture_counter}.png",
+                        "PNG",
+                    )
         
         return conversion_res.document, images
