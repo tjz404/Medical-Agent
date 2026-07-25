@@ -184,3 +184,8 @@ uploads/skin_lesion_output/segmentation_plot.png
 
 # Local database backups
 data/*.azure-backup/
+
+# Generated RAG stores and model cache
+data/qdrant_db/
+data/docs_db/
+data/fastembed_cache/
