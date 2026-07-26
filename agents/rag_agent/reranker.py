@@ -24,6 +24,7 @@ class Reranker:
         try:
             self.model_name = config.rag.reranker_model
             self.logger.info(f"Loading reranker model: {self.model_name}")
+            # 创建模型实例（自动下载模型）
             self.model = CrossEncoder(self.model_name)
             self.top_k = config.rag.reranker_top_k
         except Exception as e:
