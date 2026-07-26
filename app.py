@@ -31,7 +31,7 @@ app = FastAPI(title="Multi-Agent Medical Chatbot", version="2.0")
 # Set up directories
 UPLOAD_FOLDER = "uploads/backend"
 FRONTEND_UPLOAD_FOLDER = "uploads/frontend"
-SKIN_LESION_OUTPUT = "uploads/skin_lesion_output"
+SKIN_LESION_OUTPUT = config.medical_cv.skin_lesion_segmentation_output_dir
 SPEECH_DIR = "uploads/speech"
 
 # Create directories if they don't exist
@@ -40,7 +40,6 @@ for directory in [UPLOAD_FOLDER, FRONTEND_UPLOAD_FOLDER, SKIN_LESION_OUTPUT, SPE
 
 # Mount static files directory
 app.mount("/data", StaticFiles(directory="data"), name="data")
-app.mount("/uploads", StaticFiles(directory="uploads"), name="uploads")
 
 # Set up templates
 templates = Jinja2Templates(directory="templates")
@@ -108,6 +107,8 @@ class SpeechRequest(BaseModel):
 VALIDATION_TTL_SECONDS = 30 * 60
 pending_validations: Dict[str, Dict[str, Union[str, float]]] = {}
 pending_validations_lock = threading.Lock()
+pending_result_images: Dict[str, Dict[str, Union[str, float]]] = {}
+pending_result_images_lock = threading.Lock()
 
 
 def extract_diagnosis(response_text: str) -> str:
@@ -159,18 +160,96 @@ def consume_pending_validation(session_id: str, validation_id: str) -> str:
         pending_validations.pop(validation_id)
     return validation["response"]
 
+
+def set_session_cookie(response: Response, session_id: str) -> None:
+    response.set_cookie(
+        key="session_id",
+        value=session_id,
+        httponly=True,
+        secure=True,
+        samesite="lax",
+    )
+
+
+def delete_session_cookie(response: Response) -> None:
+    response.delete_cookie(
+        key="session_id",
+        httponly=True,
+        secure=True,
+        samesite="lax",
+    )
+
+
+def remember_result_image(session_id: str, response_data: Dict) -> Optional[str]:
+    """Register a generated image for session-scoped retrieval."""
+    result_path = response_data.get("result_image")
+    if not result_path:
+        return None
+
+    output_dir = os.path.abspath(SKIN_LESION_OUTPUT)
+    result_path = os.path.abspath(result_path)
+    if os.path.dirname(result_path) != output_dir or not os.path.isfile(result_path):
+        return None
+
+    result_id = str(uuid.uuid4())
+    with pending_result_images_lock:
+        now = time.time()
+        expired = [
+            image_id
+            for image_id, image in pending_result_images.items()
+            if image["expires_at"] <= now
+        ]
+        for image_id in expired:
+            expired_image = pending_result_images.pop(image_id)
+            try:
+                os.remove(expired_image["path"])
+            except FileNotFoundError:
+                pass
+        pending_result_images[result_id] = {
+            "session_id": session_id,
+            "path": result_path,
+            "expires_at": now + VALIDATION_TTL_SECONDS,
+        }
+    return f"/result-images/{result_id}"
+
+
+@app.get("/result-images/{result_id}")
+def get_result_image(result_id: str, session_id: Optional[str] = Cookie(None)):
+    """Return a medical result image only to the session that generated it."""
+    with pending_result_images_lock:
+        result = pending_result_images.get(result_id)
+        if result is None or result["expires_at"] <= time.time():
+            if result is not None:
+                pending_result_images.pop(result_id, None)
+                try:
+                    os.remove(result["path"])
+                except FileNotFoundError:
+                    pass
+            raise HTTPException(status_code=404, detail="Result image not found or expired.")
+        if not session_id or result["session_id"] != session_id:
+            raise HTTPException(status_code=403, detail="This result image belongs to another session.")
+        result_path = result["path"]
+
+    if not os.path.isfile(result_path):
+        raise HTTPException(status_code=404, detail="Result image not found or expired.")
+    return FileResponse(
+        result_path,
+        media_type="image/png",
+        headers={"Cache-Control": "private, no-store"},
+    )
+
 @app.get("/", response_class=HTMLResponse)
 async def index(request: Request):
     """Serve the main HTML page with a fresh conversation."""
     response = templates.TemplateResponse("index.html", {"request": request})
-    response.delete_cookie("session_id")
+    delete_session_cookie(response)
     return response
 
 
 @app.post("/conversation/clear", status_code=204)
 def clear_conversation(response: Response):
     """Start a fresh conversation on the next query."""
-    response.delete_cookie("session_id")
+    delete_session_cookie(response)
 
 @app.get("/health")
 def health_check():
@@ -199,7 +278,7 @@ def chat(
         response_text = response_data['messages'][-1].content
         
         # Set session cookie
-        response.set_cookie(key="session_id", value=session_id)
+        set_session_cookie(response, session_id)
 
         # 构建返回结果
         result = {
@@ -211,14 +290,6 @@ def chat(
         validation_id = remember_pending_validation(session_id, response_data, response_text)
         if validation_id:
             result["validation_id"] = validation_id
-        
-        # 检查是否是皮肤病变分割智能体，且是否有输出图像
-        if response_data["agent_name"] == "SKIN_LESION_AGENT, HUMAN_VALIDATION":
-            segmentation_path = os.path.join(SKIN_LESION_OUTPUT, "segmentation_plot.png")
-            if os.path.exists(segmentation_path):
-                result["result_image"] = "/uploads/skin_lesion_output/segmentation_plot.png"
-            else:
-                print("Skin Lesion Output path does not exist.")
         
         return result
     except HTTPException:
@@ -264,18 +335,20 @@ async def upload_image(
     ensure_model_credentials()
     
     # Save file securely
-    filename = secure_filename(f"{uuid.uuid4()}_{image.filename}")
+    request_id = str(uuid.uuid4())
+    filename = secure_filename(f"{request_id}_{image.filename}")
     file_path = os.path.join(UPLOAD_FOLDER, filename)
+    segmentation_path = os.path.join(SKIN_LESION_OUTPUT, f"{request_id}_segmentation.png")
     with open(file_path, "wb") as f:
         f.write(file_content)
     
     try:
-        query = {"text": text, "image": file_path}
+        query = {"text": text, "image": file_path, "segmentation_output": segmentation_path}
         response_data = process_query(query, session_id=session_id)
         response_text = response_data['messages'][-1].content
 
         # Set session cookie
-        response.set_cookie(key="session_id", value=session_id)
+        set_session_cookie(response, session_id)
 
         # Check if the agent is skin lesion segmentation and find the image path
         result = {
@@ -288,13 +361,8 @@ async def upload_image(
         if validation_id:
             result["validation_id"] = validation_id
         
-        # If it's the skin lesion segmentation agent, check for output image
-        if response_data["agent_name"] == "SKIN_LESION_AGENT, HUMAN_VALIDATION":
-            segmentation_path = os.path.join(SKIN_LESION_OUTPUT, "segmentation_plot.png")
-            if os.path.exists(segmentation_path):
-                result["result_image"] = "/uploads/skin_lesion_output/segmentation_plot.png"
-            else:
-                print("Skin Lesion Output path does not exist.")
+        if image_url := remember_result_image(session_id, response_data):
+            result["result_image"] = image_url
         
         # Remove temporary file after sending
         try:
@@ -327,7 +395,7 @@ def validate_medical_output(
 
     try:
         # Set session cookie
-        response.set_cookie(key="session_id", value=session_id)
+        set_session_cookie(response, session_id)
 
         original_response = consume_pending_validation(session_id, validation_id)
 

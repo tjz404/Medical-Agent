@@ -114,6 +114,7 @@ class AgentState(MessagesState):
     insufficient_info: bool  # Flag indicating RAG response has insufficient information
     # 已修复：路由节点只通过 AgentState 已声明字段传递下一节点。
     route_target: Optional[str]  # Next graph node selected by a routing node
+    result_image: Optional[str]  # Per-request medical image analysis output
 '''
 | 字段 | 含义 | 谁写入/使用 |
 |---|---|---|
@@ -528,11 +529,12 @@ def create_agent_graph():
 
         current_input = state["current_input"]
         image_path = current_input.get("image", None)
+        output_path = current_input.get("segmentation_output", None)
 
         print(f"Selected agent: SKIN_LESION_AGENT")
 
         # classify chest x-ray into covid or normal
-        predicted_mask = AgentConfig.image_analyzer.segment_skin_lesion(image_path)
+        predicted_mask = AgentConfig.image_analyzer.segment_skin_lesion(image_path, output_path)
 
         if predicted_mask:
             response = AIMessage(content="Following is the analyzed **segmented** output of the uploaded skin lesion image:")
@@ -545,7 +547,8 @@ def create_agent_graph():
             **state,
             "output": response,
             "needs_human_validation": True,  # Medical diagnosis always needs validation
-            "agent_name": "SKIN_LESION_AGENT"
+            "agent_name": "SKIN_LESION_AGENT",
+            "result_image": output_path if predicted_mask else None,
         }
     
     def handle_human_validation(state: AgentState) -> Dict:
@@ -694,7 +697,8 @@ def init_agent_state() -> AgentState:
         "retrieval_confidence": 0.0,
         "bypass_routing": False,
         "insufficient_info": False,
-        "route_target": None
+        "route_target": None,
+        "result_image": None,
     }
 
 
