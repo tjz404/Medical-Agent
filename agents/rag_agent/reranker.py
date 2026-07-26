@@ -1,8 +1,7 @@
 import os
 import re
 import logging
-from pathlib import Path
-from typing import List, Dict, Any, Optional, Union
+from typing import List, Dict, Any, Tuple, Union
 from sentence_transformers import CrossEncoder
 
 class Reranker:
@@ -31,7 +30,12 @@ class Reranker:
             self.logger.error(f"Error loading reranker model: {e}")
             raise
     
-    def rerank(self, query: str, documents: Union[List[Dict[str, Any]], List[str]], parsed_content_dir: str) -> List[Dict[str, Any]]:
+    def rerank(
+        self,
+        query: str,
+        documents: Union[List[Dict[str, Any]], List[str]],
+        parsed_content_dir: str,
+    ) -> Tuple[List[Dict[str, Any]], List[str]]:
         """
         Rerank documents based on query relevance using cross-encoder.
         
@@ -44,7 +48,7 @@ class Reranker:
         """
         try:
             if not documents:
-                return []
+                return [], []
             
             # Handle different document formats and ensure consistent structure
             if documents:
@@ -116,4 +120,4 @@ class Reranker:
             self.logger.error(f"Error during reranking: {e}")
             # Fallback to original ranking if reranking fails
             self.logger.warning("Falling back to original ranking")
-            return documents
+            return documents, []

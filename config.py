@@ -105,7 +105,10 @@ class APIConfig:
         self.port = 8000
         self.debug = True
         self.rate_limit = 10
+        self.rate_limit_window_seconds = 60
         self.max_image_upload_size = 5
+        self.max_audio_upload_size = 10
+        self.max_speech_text_length = 5000
 
 
 class UIConfig:
