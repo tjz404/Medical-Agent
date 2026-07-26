@@ -2,6 +2,7 @@ import os
 import re
 import logging
 from typing import List, Dict, Any, Tuple, Union
+from urllib.parse import urlsplit
 from sentence_transformers import CrossEncoder
 
 class Reranker:
@@ -110,8 +111,7 @@ class Reranker:
                     counter_value = int(match.group(1))
                     # Create picture path based on document source and counter
                     doc_basename = os.path.splitext(doc['source'])[0]  # Remove file extension
-                    # picture_path = Path(os.path.abspath(parsed_content_dir + "/" + f"{doc_basename}-picture-{counter_value}.png")).as_uri()
-                    picture_path = os.path.join("http://localhost:8000/", parsed_content_dir + "/" + f"{doc_basename}-picture-{counter_value}.png")
+                    picture_path = "/" + urlsplit(os.path.join(parsed_content_dir, f"{doc_basename}-picture-{counter_value}.png")).path.lstrip("./")
                     picture_reference_paths.append(picture_path)
             
             return reranked_docs, picture_reference_paths

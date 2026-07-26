@@ -8,6 +8,7 @@ ROOT = Path(__file__).resolve().parents[1]
 AGENT_SOURCE = (ROOT / "agents" / "agent_decision.py").read_text(encoding="utf-8")
 AGENT_TREE = ast.parse(AGENT_SOURCE)
 APP_TREE = ast.parse((ROOT / "app.py").read_text(encoding="utf-8"))
+CONFIG_SOURCE = (ROOT / "config.py").read_text(encoding="utf-8")
 
 
 def find_node(name, node_type):
@@ -29,7 +30,6 @@ class AgentDecisionContractsTest(unittest.TestCase):
     def test_low_confidence_route_is_safe_for_each_input_type(self):
         function = find_node("select_low_confidence_route", ast.FunctionDef)
         mapping = {
-            "BRAIN MRI SCAN": "BRAIN_TUMOR_AGENT",
             "CHEST X-RAY": "CHEST_XRAY_AGENT",
             "SKIN LESION": "SKIN_LESION_AGENT",
         }
@@ -38,7 +38,7 @@ class AgentDecisionContractsTest(unittest.TestCase):
 
         select = namespace["select_low_confidence_route"]
         self.assertEqual(select(False, None), "CONVERSATION_AGENT")
-        self.assertEqual(select(True, "BRAIN MRI SCAN"), "BRAIN_TUMOR_AGENT")
+        self.assertEqual(select(True, "BRAIN MRI SCAN"), "CONVERSATION_AGENT")
         self.assertEqual(select(True, "CHEST X-RAY"), "CHEST_XRAY_AGENT")
         self.assertEqual(select(True, "SKIN LESION"), "SKIN_LESION_AGENT")
         self.assertEqual(select(True, "OTHER"), "CONVERSATION_AGENT")
@@ -47,6 +47,11 @@ class AgentDecisionContractsTest(unittest.TestCase):
         route_source = ast.unparse(route_function)
         self.assertIn("select_low_confidence_route(has_image, image_type)", route_source)
         self.assertNotIn("needs_validation", route_source)
+
+    def test_unimplemented_brain_tumor_agent_is_not_routable(self):
+        self.assertNotIn("BRAIN_TUMOR_AGENT", AGENT_SOURCE)
+        self.assertNotIn("BRAIN_TUMOR_AGENT", CONFIG_SOURCE)
+        self.assertNotIn("This would be handled by the brain tumor agent", AGENT_SOURCE)
 
     def test_routing_prompt_has_one_unambiguous_priority_order(self):
         agent_config = find_node("AgentConfig", ast.ClassDef)
