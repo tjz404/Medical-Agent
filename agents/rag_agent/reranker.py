@@ -1,8 +1,8 @@
 import os
 import re
 import logging
-from pathlib import Path
-from typing import List, Dict, Any, Optional, Union
+from typing import List, Dict, Any, Tuple, Union
+from urllib.parse import urlsplit
 from sentence_transformers import CrossEncoder
 
 class Reranker:
@@ -24,13 +24,19 @@ class Reranker:
         try:
             self.model_name = config.rag.reranker_model
             self.logger.info(f"Loading reranker model: {self.model_name}")
+            # 创建模型实例（自动下载模型）
             self.model = CrossEncoder(self.model_name)
             self.top_k = config.rag.reranker_top_k
         except Exception as e:
             self.logger.error(f"Error loading reranker model: {e}")
             raise
     
-    def rerank(self, query: str, documents: Union[List[Dict[str, Any]], List[str]], parsed_content_dir: str) -> List[Dict[str, Any]]:
+    def rerank(
+        self,
+        query: str,
+        documents: Union[List[Dict[str, Any]], List[str]],
+        parsed_content_dir: str,
+    ) -> Tuple[List[Dict[str, Any]], List[str]]:
         """
         Rerank documents based on query relevance using cross-encoder.
         
@@ -43,7 +49,7 @@ class Reranker:
         """
         try:
             if not documents:
-                return []
+                return [], []
             
             # Handle different document formats and ensure consistent structure
             if documents:
@@ -105,8 +111,7 @@ class Reranker:
                     counter_value = int(match.group(1))
                     # Create picture path based on document source and counter
                     doc_basename = os.path.splitext(doc['source'])[0]  # Remove file extension
-                    # picture_path = Path(os.path.abspath(parsed_content_dir + "/" + f"{doc_basename}-picture-{counter_value}.png")).as_uri()
-                    picture_path = os.path.join("http://localhost:8000/", parsed_content_dir + "/" + f"{doc_basename}-picture-{counter_value}.png")
+                    picture_path = "/" + urlsplit(os.path.join(parsed_content_dir, f"{doc_basename}-picture-{counter_value}.png")).path.lstrip("./")
                     picture_reference_paths.append(picture_path)
             
             return reranked_docs, picture_reference_paths
@@ -115,4 +120,4 @@ class Reranker:
             self.logger.error(f"Error during reranking: {e}")
             # Fallback to original ranking if reranking fails
             self.logger.warning("Falling back to original ranking")
-            return documents
+            return documents, []

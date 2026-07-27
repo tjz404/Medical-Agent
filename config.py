@@ -75,7 +75,7 @@ class MedicalCVConfig:
         self.brain_tumor_model_path = "./agents/image_analysis_agent/brain_tumor_agent/models/brain_tumor_segmentation.pth"
         self.chest_xray_model_path = "./agents/image_analysis_agent/chest_xray_agent/models/covid_chest_xray_model.pth"
         self.skin_lesion_model_path = "./agents/image_analysis_agent/skin_lesion_agent/models/checkpointN25_.pth.tar"
-        self.skin_lesion_segmentation_output_path = "./uploads/skin_lesion_output/segmentation_plot.png"
+        self.skin_lesion_segmentation_output_dir = "./uploads/skin_lesion_output"
         self.llm = create_chat_model(0.1)
 
 
@@ -91,7 +91,6 @@ class ValidationConfig:
             "CONVERSATION_AGENT": False,
             "RAG_AGENT": False,
             "WEB_SEARCH_AGENT": False,
-            "BRAIN_TUMOR_AGENT": True,
             "CHEST_XRAY_AGENT": True,
             "SKIN_LESION_AGENT": True,
         }
@@ -105,7 +104,10 @@ class APIConfig:
         self.port = 8000
         self.debug = True
         self.rate_limit = 10
+        self.rate_limit_window_seconds = 60
         self.max_image_upload_size = 5
+        self.max_audio_upload_size = 10
+        self.max_speech_text_length = 5000
 
 
 class UIConfig:

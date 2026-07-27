@@ -4,6 +4,7 @@ import logging
 from uuid import uuid4
 from pathlib import Path
 from typing import List, Dict, Any, Tuple, Optional
+from urllib.parse import urlsplit
 
 from langchain_core.documents import Document
 from langchain.storage import InMemoryStore, LocalFileStore
@@ -119,8 +120,7 @@ class VectorStore:
                     metadata={
                         "source": os.path.basename(document_path),
                         "doc_id": doc_ids[id_idx],
-                        # "source_path": Path(os.path.abspath(document_path)).as_uri()
-                        "source_path": os.path.join("http://localhost:8000/", document_path)
+                        "source_path": "/" + urlsplit(document_path).path.lstrip("./")
                     }
                 )
             )
@@ -197,12 +197,14 @@ class VectorStore:
             formatted_doc = doc_content
             
             # Create document dict in the format expected by reranker
+            source_path = chunk.metadata['source_path']
+            source_path = "/" + urlsplit(source_path).path.lstrip("./")
             doc_dict = {
                 "id": chunk.metadata['doc_id'],
                 "content": formatted_doc,
                 "score": score,  # Use the actual similarity score
                 "source": chunk.metadata['source'],
-                "source_path": chunk.metadata['source_path'],
+                "source_path": source_path,
             }
             retrieved_docs.append(doc_dict)
             

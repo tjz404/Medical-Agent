@@ -1,20 +1,19 @@
 import os
 import uuid
-import tempfile
 from typing import Dict, Union, Optional, List
 import glob
 import threading
 import time
-from io import BytesIO
 
-from fastapi import FastAPI, UploadFile, File, Form, HTTPException, Depends, Request, Response, Cookie
+from fastapi import FastAPI, UploadFile, File, Form, HTTPException, Request, Response, Cookie
 from fastapi.responses import JSONResponse, FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
+from starlette.background import BackgroundTask
 
 import uvicorn
-import requests
+import httpx
 from werkzeug.utils import secure_filename
 from pydub import AudioSegment
 from elevenlabs.client import ElevenLabs
@@ -25,13 +24,74 @@ from agents.agent_decision import process_query
 # Load configuration
 config = Config()
 
+
+class RequestSizeLimitMiddleware:
+    """Reject oversized request bodies while they are still being received."""
+
+    def __init__(self, app, limits, rate_limited_paths):
+        self.app = app
+        self.limits = limits
+        self.rate_limited_paths = rate_limited_paths
+
+    async def __call__(self, scope, receive, send):
+        path = scope.get("path")
+        if scope["type"] == "http" and path in self.rate_limited_paths:
+            try:
+                enforce_rate_limit(Request(scope))
+            except HTTPException as exc:
+                await JSONResponse(
+                    status_code=exc.status_code,
+                    content={"detail": exc.detail},
+                    headers=exc.headers,
+                )(scope, receive, send)
+                return
+
+        limit = self.limits.get(path) if scope["type"] == "http" else None
+        if limit is None:
+            await self.app(scope, receive, send)
+            return
+
+        content_length = dict(scope["headers"]).get(b"content-length", b"")
+        if content_length.isdigit() and int(content_length) > limit:
+            await JSONResponse(status_code=413, content={"detail": "Request body is too large."})(scope, receive, send)
+            return
+
+        received = 0
+
+        async def limited_receive():
+            nonlocal received
+            message = await receive()
+            if message["type"] == "http.request":
+                received += len(message.get("body", b""))
+                if received > limit:
+                    raise HTTPException(status_code=413, detail="Request body is too large.")
+            return message
+
+        try:
+            await self.app(scope, limited_receive, send)
+        except HTTPException as exc:
+            if exc.status_code != 413:
+                raise
+            await JSONResponse(status_code=413, content={"detail": exc.detail})(scope, receive, send)
+
+
 # Initialize FastAPI app
 app = FastAPI(title="Multi-Agent Medical Chatbot", version="2.0")
+app.add_middleware(
+    RequestSizeLimitMiddleware,
+    limits={
+        "/chat": config.api.max_speech_text_length * 12 + 1024,
+        "/upload": config.api.max_image_upload_size * 1024 * 1024 + 64 * 1024,
+        "/transcribe": config.api.max_audio_upload_size * 1024 * 1024 + 64 * 1024,
+        "/generate-speech": config.api.max_speech_text_length * 12 + 1024,
+    },
+    rate_limited_paths={"/chat", "/upload", "/transcribe", "/generate-speech"},
+)
 
 # Set up directories
 UPLOAD_FOLDER = "uploads/backend"
 FRONTEND_UPLOAD_FOLDER = "uploads/frontend"
-SKIN_LESION_OUTPUT = "uploads/skin_lesion_output"
+SKIN_LESION_OUTPUT = config.medical_cv.skin_lesion_segmentation_output_dir
 SPEECH_DIR = "uploads/speech"
 
 # Create directories if they don't exist
@@ -40,7 +100,6 @@ for directory in [UPLOAD_FOLDER, FRONTEND_UPLOAD_FOLDER, SKIN_LESION_OUTPUT, SPE
 
 # Mount static files directory
 app.mount("/data", StaticFiles(directory="data"), name="data")
-app.mount("/uploads", StaticFiles(directory="uploads"), name="uploads")
 
 # Set up templates
 templates = Jinja2Templates(directory="templates")
@@ -48,14 +107,65 @@ templates = Jinja2Templates(directory="templates")
 # Initialize ElevenLabs client
 client = ElevenLabs(
     api_key=config.speech.eleven_labs_api_key,
+    timeout=30,
 )
 
 # Define allowed file extensions
 ALLOWED_EXTENSIONS = {'png', 'jpg', 'jpeg'}
+UPLOAD_CHUNK_SIZE = 1024 * 1024
+rate_limit_state = {}
+rate_limit_lock = threading.Lock()
+# ponytail: per-process limiter; use shared storage when running multiple workers.
 
 def allowed_file(filename):
     """Check if file has an allowed extension"""
     return '.' in filename and filename.rsplit('.', 1)[1].lower() in ALLOWED_EXTENSIONS
+
+
+def enforce_rate_limit(request: Request) -> None:
+    """Limit expensive public endpoints to configured requests per IP window."""
+    client_ip = request.client.host if request.client else "unknown"
+    now = time.monotonic()
+    window = config.api.rate_limit_window_seconds
+    with rate_limit_lock:
+        for expired_ip in [
+            ip
+            for ip, (window_start, _) in rate_limit_state.items()
+            if now - window_start >= window
+        ]:
+            rate_limit_state.pop(expired_ip)
+        window_start, request_count = rate_limit_state.get(client_ip, (now, 0))
+        if request_count >= config.api.rate_limit:
+            retry_after = max(1, int(window - (now - window_start)))
+            raise HTTPException(
+                status_code=429,
+                detail="Rate limit exceeded. Try again later.",
+                headers={"Retry-After": str(retry_after)},
+            )
+        rate_limit_state[client_ip] = (window_start, request_count + 1)
+
+
+async def save_upload_with_limit(upload: UploadFile, path: str, max_bytes: int) -> int:
+    """Stream an upload to disk and reject it without buffering the whole body."""
+    content_length = upload.headers.get("content-length")
+    if content_length and content_length.isdigit() and int(content_length) > max_bytes:
+        raise HTTPException(status_code=413, detail="Uploaded file is too large.")
+
+    size = 0
+    with open(path, "wb") as output:
+        while chunk := await upload.read(UPLOAD_CHUNK_SIZE):
+            size += len(chunk)
+            if size > max_bytes:
+                raise HTTPException(status_code=413, detail="Uploaded file is too large.")
+            output.write(chunk)
+    return size
+
+
+def remove_file(path: str) -> None:
+    try:
+        os.remove(path)
+    except FileNotFoundError:
+        pass
 
 def ensure_model_credentials():
     """Reject missing or placeholder model credentials before calling the provider.
@@ -79,12 +189,14 @@ def raise_model_error(error):
     raise HTTPException(status_code=500, detail=error_message) from error
 
 def cleanup_old_audio():
-    """Deletes all .mp3 files in the uploads/speech folder every 5 minutes."""
+    """Deletes temporary speech files in the uploads/speech folder every 5 minutes."""
     while True:
         try:
-            files = glob.glob(f"{SPEECH_DIR}/*.mp3")
+            cutoff = time.time() - 300
+            files = glob.glob(f"{SPEECH_DIR}/*.mp3") + glob.glob(f"{SPEECH_DIR}/*.webm")
             for file in files:
-                os.remove(file)
+                if os.path.getmtime(file) <= cutoff:
+                    remove_file(file)
             print("Cleaned up old speech files.")
         except Exception as e:
             print(f"Error during cleanup: {e}")
@@ -108,6 +220,8 @@ class SpeechRequest(BaseModel):
 VALIDATION_TTL_SECONDS = 30 * 60
 pending_validations: Dict[str, Dict[str, Union[str, float]]] = {}
 pending_validations_lock = threading.Lock()
+pending_result_images: Dict[str, Dict[str, Union[str, float]]] = {}
+pending_result_images_lock = threading.Lock()
 
 
 def extract_diagnosis(response_text: str) -> str:
@@ -159,18 +273,96 @@ def consume_pending_validation(session_id: str, validation_id: str) -> str:
         pending_validations.pop(validation_id)
     return validation["response"]
 
+
+def set_session_cookie(response: Response, session_id: str) -> None:
+    response.set_cookie(
+        key="session_id",
+        value=session_id,
+        httponly=True,
+        secure=True,
+        samesite="lax",
+    )
+
+
+def delete_session_cookie(response: Response) -> None:
+    response.delete_cookie(
+        key="session_id",
+        httponly=True,
+        secure=True,
+        samesite="lax",
+    )
+
+
+def remember_result_image(session_id: str, response_data: Dict) -> Optional[str]:
+    """Register a generated image for session-scoped retrieval."""
+    result_path = response_data.get("result_image")
+    if not result_path:
+        return None
+
+    output_dir = os.path.abspath(SKIN_LESION_OUTPUT)
+    result_path = os.path.abspath(result_path)
+    if os.path.dirname(result_path) != output_dir or not os.path.isfile(result_path):
+        return None
+
+    result_id = str(uuid.uuid4())
+    with pending_result_images_lock:
+        now = time.time()
+        expired = [
+            image_id
+            for image_id, image in pending_result_images.items()
+            if image["expires_at"] <= now
+        ]
+        for image_id in expired:
+            expired_image = pending_result_images.pop(image_id)
+            try:
+                os.remove(expired_image["path"])
+            except FileNotFoundError:
+                pass
+        pending_result_images[result_id] = {
+            "session_id": session_id,
+            "path": result_path,
+            "expires_at": now + VALIDATION_TTL_SECONDS,
+        }
+    return f"/result-images/{result_id}"
+
+
+@app.get("/result-images/{result_id}")
+def get_result_image(result_id: str, session_id: Optional[str] = Cookie(None)):
+    """Return a medical result image only to the session that generated it."""
+    with pending_result_images_lock:
+        result = pending_result_images.get(result_id)
+        if result is None or result["expires_at"] <= time.time():
+            if result is not None:
+                pending_result_images.pop(result_id, None)
+                try:
+                    os.remove(result["path"])
+                except FileNotFoundError:
+                    pass
+            raise HTTPException(status_code=404, detail="Result image not found or expired.")
+        if not session_id or result["session_id"] != session_id:
+            raise HTTPException(status_code=403, detail="This result image belongs to another session.")
+        result_path = result["path"]
+
+    if not os.path.isfile(result_path):
+        raise HTTPException(status_code=404, detail="Result image not found or expired.")
+    return FileResponse(
+        result_path,
+        media_type="image/png",
+        headers={"Cache-Control": "private, no-store"},
+    )
+
 @app.get("/", response_class=HTMLResponse)
 async def index(request: Request):
     """Serve the main HTML page with a fresh conversation."""
     response = templates.TemplateResponse("index.html", {"request": request})
-    response.delete_cookie("session_id")
+    delete_session_cookie(response)
     return response
 
 
 @app.post("/conversation/clear", status_code=204)
 def clear_conversation(response: Response):
     """Start a fresh conversation on the next query."""
-    response.delete_cookie("session_id")
+    delete_session_cookie(response)
 
 @app.get("/health")
 def health_check():
@@ -183,9 +375,12 @@ def health_check():
 def chat(
     request: QueryRequest, 
     response: Response, 
-    session_id: Optional[str] = Cookie(None)
+    session_id: Optional[str] = Cookie(None),
 ):
     """Process user text query through the multi-agent system."""
+    if len(request.query) > config.api.max_speech_text_length:
+        raise HTTPException(status_code=413, detail="Query is too long.")
+
     # Generate session ID for cookie if it doesn't exist
     if not session_id:
         session_id = str(uuid.uuid4())
@@ -199,7 +394,7 @@ def chat(
         response_text = response_data['messages'][-1].content
         
         # Set session cookie
-        response.set_cookie(key="session_id", value=session_id)
+        set_session_cookie(response, session_id)
 
         # 构建返回结果
         result = {
@@ -212,14 +407,6 @@ def chat(
         if validation_id:
             result["validation_id"] = validation_id
         
-        # 检查是否是皮肤病变分割智能体，且是否有输出图像
-        if response_data["agent_name"] == "SKIN_LESION_AGENT, HUMAN_VALIDATION":
-            segmentation_path = os.path.join(SKIN_LESION_OUTPUT, "segmentation_plot.png")
-            if os.path.exists(segmentation_path):
-                result["result_image"] = "/uploads/skin_lesion_output/segmentation_plot.png"
-            else:
-                print("Skin Lesion Output path does not exist.")
-        
         return result
     except HTTPException:
         raise
@@ -231,9 +418,12 @@ async def upload_image(
     response: Response,
     image: UploadFile = File(...), 
     text: str = Form(""),
-    session_id: Optional[str] = Cookie(None)
+    session_id: Optional[str] = Cookie(None),
 ):
     """Process medical image uploads with optional text input."""
+    if len(text) > config.api.max_speech_text_length:
+        raise HTTPException(status_code=413, detail="Text is too long.")
+
     # Validate file type
     if not allowed_file(image.filename):
         return JSONResponse(
@@ -245,18 +435,6 @@ async def upload_image(
             }
         )
     
-    # Check file size before saving
-    file_content = await image.read()
-    if len(file_content) > config.api.max_image_upload_size * 1024 * 1024:  # Convert MB to bytes
-        return JSONResponse(
-            status_code=413, 
-            content={
-                "status": "error",
-                "agent": "System",
-                "response": f"File too large. Maximum size allowed: {config.api.max_image_upload_size}MB"
-            }
-        )
-    
     # Generate session ID for cookie if it doesn't exist
     if not session_id:
         session_id = str(uuid.uuid4())
@@ -264,18 +442,23 @@ async def upload_image(
     ensure_model_credentials()
     
     # Save file securely
-    filename = secure_filename(f"{uuid.uuid4()}_{image.filename}")
+    request_id = str(uuid.uuid4())
+    filename = secure_filename(f"{request_id}_{image.filename}")
     file_path = os.path.join(UPLOAD_FOLDER, filename)
-    with open(file_path, "wb") as f:
-        f.write(file_content)
-    
+    segmentation_path = os.path.join(SKIN_LESION_OUTPUT, f"{request_id}_segmentation.png")
+    image_url = None
     try:
-        query = {"text": text, "image": file_path}
+        await save_upload_with_limit(
+            image,
+            file_path,
+            config.api.max_image_upload_size * 1024 * 1024,
+        )
+        query = {"text": text, "image": file_path, "segmentation_output": segmentation_path}
         response_data = process_query(query, session_id=session_id)
         response_text = response_data['messages'][-1].content
 
         # Set session cookie
-        response.set_cookie(key="session_id", value=session_id)
+        set_session_cookie(response, session_id)
 
         # Check if the agent is skin lesion segmentation and find the image path
         result = {
@@ -288,25 +471,18 @@ async def upload_image(
         if validation_id:
             result["validation_id"] = validation_id
         
-        # If it's the skin lesion segmentation agent, check for output image
-        if response_data["agent_name"] == "SKIN_LESION_AGENT, HUMAN_VALIDATION":
-            segmentation_path = os.path.join(SKIN_LESION_OUTPUT, "segmentation_plot.png")
-            if os.path.exists(segmentation_path):
-                result["result_image"] = "/uploads/skin_lesion_output/segmentation_plot.png"
-            else:
-                print("Skin Lesion Output path does not exist.")
-        
-        # Remove temporary file after sending
-        try:
-            os.remove(file_path)
-        except Exception as e:
-            print(f"Failed to remove temporary file: {str(e)}")
+        if image_url := remember_result_image(session_id, response_data):
+            result["result_image"] = image_url
         
         return result
     except HTTPException:
         raise
     except Exception as e:
         raise_model_error(e)
+    finally:
+        remove_file(file_path)
+        if not image_url:
+            remove_file(segmentation_path)
 
 @app.post("/validate")
 def validate_medical_output(
@@ -327,7 +503,7 @@ def validate_medical_output(
 
     try:
         # Set session cookie
-        response.set_cookie(key="session_id", value=session_id)
+        set_session_cookie(response, session_id)
 
         original_response = consume_pending_validation(session_id, validation_id)
 
@@ -350,7 +526,9 @@ def validate_medical_output(
         raise_model_error(e)
 
 @app.post("/transcribe")
-async def transcribe_audio(audio: UploadFile = File(...)):
+async def transcribe_audio(
+    audio: UploadFile = File(...),
+):
     """Endpoint to transcribe speech using ElevenLabs API"""
     if not audio.filename:
         return JSONResponse(
@@ -358,41 +536,23 @@ async def transcribe_audio(audio: UploadFile = File(...)):
             content={"error": "No audio file selected"}
         )
     
+    temp_audio = f"./{SPEECH_DIR}/speech_{uuid.uuid4()}.webm"
+    mp3_path = f"./{SPEECH_DIR}/speech_{uuid.uuid4()}.mp3"
     try:
-        # Save the audio file temporarily
-        os.makedirs(SPEECH_DIR, exist_ok=True)
-        temp_audio = f"./{SPEECH_DIR}/speech_{uuid.uuid4()}.webm"
-        
-        # Read and save the file
-        audio_content = await audio.read()
-        with open(temp_audio, "wb") as f:
-            f.write(audio_content)
-        
-        # Debug: Print file size to check if it's empty
-        file_size = os.path.getsize(temp_audio)
-        print(f"Received audio file size: {file_size} bytes")
-        
+        file_size = await save_upload_with_limit(
+            audio,
+            temp_audio,
+            config.api.max_audio_upload_size * 1024 * 1024,
+        )
         if file_size == 0:
-            return JSONResponse(
-                status_code=400,
-                content={"error": "Received empty audio file"}
-            )
-        
-        # Convert to MP3
-        mp3_path = f"./{SPEECH_DIR}/speech_{uuid.uuid4()}.mp3"
-        
+            return JSONResponse(status_code=400, content={"error": "Received empty audio file"})
+
         try:
-            # Use pydub with format detection
             audio = AudioSegment.from_file(temp_audio)
             audio.export(mp3_path, format="mp3")
-            
-            # Debug: Print MP3 file size
-            mp3_size = os.path.getsize(mp3_path)
-            print(f"Converted MP3 file size: {mp3_size} bytes")
 
             with open(mp3_path, "rb") as mp3_file:
                 audio_data = mp3_file.read()
-            print(f"Converted audio file into byte array successfully!")
 
             transcription = client.speech_to_text.convert(
                 file=audio_data,
@@ -401,14 +561,6 @@ async def transcribe_audio(audio: UploadFile = File(...)):
                 language_code="eng",
                 diarize=True,
             )
-            
-            # Clean up temp files
-            try:
-                os.remove(temp_audio)
-                os.remove(mp3_path)
-                print(f"Deleted temp files: {temp_audio}, {mp3_path}")
-            except Exception as e:
-                print(f"Could not delete file: {e}")
             
             if transcription.text:
                 return {"transcript": transcription.text}
@@ -425,16 +577,24 @@ async def transcribe_audio(audio: UploadFile = File(...)):
                 content={"error": f"Error processing audio: {str(e)}"}
             )
                 
+    except HTTPException:
+        raise
     except Exception as e:
         print(f"Transcription error: {str(e)}")
         return JSONResponse(
             status_code=500,
             content={"error": str(e)}
         )
+    finally:
+        for path in (temp_audio, mp3_path):
+            remove_file(path)
 
 @app.post("/generate-speech")
-async def generate_speech(request: SpeechRequest):
+async def generate_speech(
+    request: SpeechRequest,
+):
     """Endpoint to generate speech using ElevenLabs API"""
+    temp_audio_path = None
     try:
         text = request.text
         selected_voice_id = request.voice_id
@@ -443,6 +603,11 @@ async def generate_speech(request: SpeechRequest):
             return JSONResponse(
                 status_code=400,
                 content={"error": "Text is required"}
+            )
+        if len(text) > config.api.max_speech_text_length:
+            return JSONResponse(
+                status_code=413,
+                content={"error": f"Text exceeds {config.api.max_speech_text_length} characters"},
             )
         
         # Define API request to ElevenLabs
@@ -461,29 +626,43 @@ async def generate_speech(request: SpeechRequest):
             }
         }
 
-        # Send request to ElevenLabs API
-        response = requests.post(elevenlabs_url, headers=headers, json=payload)
-
-        if response.status_code != 200:
-            return JSONResponse(
-                status_code=500,
-                content={"error": f"Failed to generate speech, status: {response.status_code}", "details": response.text}
-            )
-        
-        # Save the audio file temporarily
-        os.makedirs(SPEECH_DIR, exist_ok=True)
         temp_audio_path = f"./{SPEECH_DIR}/{uuid.uuid4()}.mp3"
-        with open(temp_audio_path, "wb") as f:
-            f.write(response.content)
+        audio_size = 0
+        async with httpx.AsyncClient(timeout=30) as http_client:
+            async with http_client.stream(
+                "POST",
+                elevenlabs_url,
+                headers=headers,
+                json=payload,
+            ) as response:
+                if response.status_code != 200:
+                    return JSONResponse(
+                        status_code=500,
+                        content={"error": f"Failed to generate speech, status: {response.status_code}"},
+                    )
+
+                with open(temp_audio_path, "wb") as output:
+                    async for chunk in response.aiter_bytes():
+                        audio_size += len(chunk)
+                        if audio_size > config.api.max_audio_upload_size * 1024 * 1024:
+                            raise HTTPException(status_code=502, detail="Generated audio is too large.")
+                        output.write(chunk)
 
         # Return the generated audio file
         return FileResponse(
             path=temp_audio_path,
             media_type="audio/mpeg",
-            filename="generated_speech.mp3"
+            filename="generated_speech.mp3",
+            background=BackgroundTask(remove_file, temp_audio_path),
         )
 
+    except HTTPException:
+        if temp_audio_path:
+            remove_file(temp_audio_path)
+        raise
     except Exception as e:
+        if temp_audio_path:
+            remove_file(temp_audio_path)
         return JSONResponse(
             status_code=500,
             content={"error": str(e)}
@@ -497,7 +676,7 @@ async def request_entity_too_large(request, exc):
         content={
             "status": "error",
             "agent": "System",
-            "response": f"File too large. Maximum size allowed: {config.api.max_image_upload_size}MB"
+            "response": getattr(exc, "detail", "Uploaded file is too large."),
         }
     )
 

@@ -34,7 +34,6 @@ memory = MemorySaver()
 # 已修复：检查点使用 HTTP 会话 ID 隔离，避免不同用户共享医疗对话状态。
 
 IMAGE_AGENT_BY_TYPE = {
-    "BRAIN MRI SCAN": "BRAIN_TUMOR_AGENT",
     "CHEST X-RAY": "CHEST_XRAY_AGENT",
     "SKIN LESION": "SKIN_LESION_AGENT",
 }
@@ -80,9 +79,8 @@ class AgentConfig:
     1. CONVERSATION_AGENT - For general chat, greetings, and non-medical questions.
     2. RAG_AGENT - For specific medical knowledge questions that can be answered from established medical literature. Currently ingested medical knowledge involves 'introduction to brain tumor', 'deep learning techniques to diagnose and detect brain tumors', 'deep learning techniques to diagnose and detect covid / covid-19 from chest x-ray'.
     3. WEB_SEARCH_PROCESSOR_AGENT - For questions about recent medical developments, current outbreaks, or time-sensitive medical information.
-    4. BRAIN_TUMOR_AGENT - For analysis of brain MRI images to detect and segment tumors.
-    5. CHEST_XRAY_AGENT - For analysis of chest X-ray images to detect abnormalities.
-    6. SKIN_LESION_AGENT - For analysis of skin lesion images to classify them as benign or malignant.
+    4. CHEST_XRAY_AGENT - For analysis of chest X-ray images to detect abnormalities.
+    5. SKIN_LESION_AGENT - For analysis of skin lesion images to classify them as benign or malignant.
 
     Make your decision based on these guidelines:
     - First, if the user uploads a medical image, route to the matching medical vision agent based on the image type. This takes priority over all text routes.
@@ -114,6 +112,7 @@ class AgentState(MessagesState):
     insufficient_info: bool  # Flag indicating RAG response has insufficient information
     # 已修复：路由节点只通过 AgentState 已声明字段传递下一节点。
     route_target: Optional[str]  # Next graph node selected by a routing node
+    result_image: Optional[str]  # Per-request medical image analysis output
 '''
 | 字段 | 含义 | 谁写入/使用 |
 |---|---|---|
@@ -220,6 +219,11 @@ def create_agent_graph():
         current_input = state["current_input"]
         has_image = state["has_image"]
         image_type = state["image_type"]
+
+        # Medical images only enter implemented image agents.
+        if has_image:
+            route_target = select_low_confidence_route(has_image, image_type)
+            return {"agent_name": route_target, "route_target": route_target}
         
         # Prepare input for decision model
         input_text = extract_input_text(current_input)
@@ -254,12 +258,11 @@ def create_agent_graph():
         # Decided agent
         print(f"Decision: {decision['agent']}")
         
-        # 低置信度只做保守回退，不再误用“人工验证”概念或无条件进入 RAG。
-        if decision["confidence"] < AgentConfig.CONFIDENCE_THRESHOLD:
-            route_target = select_low_confidence_route(has_image, image_type)
-            return {"agent_name": route_target, "route_target": route_target}
-        
-        return {"agent_name": decision["agent"], "route_target": decision["agent"]}
+        route_target = decision["agent"]
+        if (decision["confidence"] < AgentConfig.CONFIDENCE_THRESHOLD or
+                route_target not in {"CONVERSATION_AGENT", "RAG_AGENT", "WEB_SEARCH_PROCESSOR_AGENT"}):
+            route_target = "CONVERSATION_AGENT"
+        return {"agent_name": route_target, "route_target": route_target}
 
     # Define agent execution functions (these will be implemented in their respective modules)
     def run_conversation_agent(state: AgentState) -> AgentState:
@@ -482,20 +485,6 @@ def create_agent_graph():
             return "WEB_SEARCH_PROCESSOR_AGENT"  # Correct format
         return "check_validation"  # No transition needed if confidence is high and info is sufficient
     
-    def run_brain_tumor_agent(state: AgentState) -> AgentState:
-        """Handle brain MRI image analysis."""
-
-        print(f"Selected agent: BRAIN_TUMOR_AGENT")
-
-        response = AIMessage(content="This would be handled by the brain tumor agent, analyzing the MRI image.")
-
-        return {
-            **state,
-            "output": response,
-            "needs_human_validation": True,  # Medical diagnosis always needs validation
-            "agent_name": "BRAIN_TUMOR_AGENT"
-        }
-    
     def run_chest_xray_agent(state: AgentState) -> AgentState:
         """Handle chest X-ray image analysis."""
 
@@ -528,11 +517,12 @@ def create_agent_graph():
 
         current_input = state["current_input"]
         image_path = current_input.get("image", None)
+        output_path = current_input.get("segmentation_output", None)
 
         print(f"Selected agent: SKIN_LESION_AGENT")
 
         # classify chest x-ray into covid or normal
-        predicted_mask = AgentConfig.image_analyzer.segment_skin_lesion(image_path)
+        predicted_mask = AgentConfig.image_analyzer.segment_skin_lesion(image_path, output_path)
 
         if predicted_mask:
             response = AIMessage(content="Following is the analyzed **segmented** output of the uploaded skin lesion image:")
@@ -545,7 +535,8 @@ def create_agent_graph():
             **state,
             "output": response,
             "needs_human_validation": True,  # Medical diagnosis always needs validation
-            "agent_name": "SKIN_LESION_AGENT"
+            "agent_name": "SKIN_LESION_AGENT",
+            "result_image": output_path if predicted_mask else None,
         }
     
     def handle_human_validation(state: AgentState) -> Dict:
@@ -612,7 +603,6 @@ def create_agent_graph():
     workflow.add_node("CONVERSATION_AGENT", run_conversation_agent)
     workflow.add_node("RAG_AGENT", run_rag_agent)
     workflow.add_node("WEB_SEARCH_PROCESSOR_AGENT", run_web_search_processor_agent)
-    workflow.add_node("BRAIN_TUMOR_AGENT", run_brain_tumor_agent)
     workflow.add_node("CHEST_XRAY_AGENT", run_chest_xray_agent)
     workflow.add_node("SKIN_LESION_AGENT", run_skin_lesion_agent)
     workflow.add_node("check_validation", handle_human_validation)
@@ -644,7 +634,6 @@ def create_agent_graph():
             "CONVERSATION_AGENT": "CONVERSATION_AGENT",
             "RAG_AGENT": "RAG_AGENT",
             "WEB_SEARCH_PROCESSOR_AGENT": "WEB_SEARCH_PROCESSOR_AGENT",
-            "BRAIN_TUMOR_AGENT": "BRAIN_TUMOR_AGENT",
             "CHEST_XRAY_AGENT": "CHEST_XRAY_AGENT",
             "SKIN_LESION_AGENT": "SKIN_LESION_AGENT"
         }
@@ -656,7 +645,6 @@ def create_agent_graph():
     workflow.add_edge("WEB_SEARCH_PROCESSOR_AGENT", "check_validation")
     # RAG_AGENT根据置信度路由给不同的agents
     workflow.add_conditional_edges("RAG_AGENT", confidence_based_routing)
-    workflow.add_edge("BRAIN_TUMOR_AGENT", "check_validation")
     workflow.add_edge("CHEST_XRAY_AGENT", "check_validation")
     workflow.add_edge("SKIN_LESION_AGENT", "check_validation")
 
@@ -694,7 +682,8 @@ def init_agent_state() -> AgentState:
         "retrieval_confidence": 0.0,
         "bypass_routing": False,
         "insufficient_info": False,
-        "route_target": None
+        "route_target": None,
+        "result_image": None,
     }
 
 
