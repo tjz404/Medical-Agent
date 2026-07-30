@@ -10,8 +10,16 @@ METHOD = next(
     for node in ast.walk(TREE)
     if isinstance(node, ast.FunctionDef) and node.name == "check_input_safety"
 )
+OUTPUT_METHOD = next(
+    node
+    for node in ast.walk(TREE)
+    if isinstance(node, ast.FunctionDef) and node.name == "check_output"
+)
 NAMESPACE = {}
-exec(compile(ast.Module([METHOD], type_ignores=[]), "local_guardrails.py", "exec"), NAMESPACE)
+exec(
+    compile(ast.Module([METHOD, OUTPUT_METHOD], type_ignores=[]), "local_guardrails.py", "exec"),
+    NAMESPACE,
+)
 
 
 class FakeChain:
@@ -59,6 +67,44 @@ class LocalGuardrailsTest(unittest.TestCase):
             {"safe": False, "reason": "path traversal attempt"},
         )
         self.assertEqual(self.classify("SAFE: tell me a joke"), {"safe": True, "crisis": None})
+
+    def check_output(self, result, output="原始医学回答\n来源：指南 A"):
+        guardrails = type(
+            "Guardrails",
+            (),
+            {"output_guardrail_chain": FakeChain(result)},
+        )()
+        return NAMESPACE["check_output"](guardrails, output, "用户问题")
+
+    def test_safe_output_is_returned_without_llm_rewriting(self):
+        output = "原始医学回答\n来源：指南 A"
+        self.assertEqual(self.check_output("SAFE", output), output)
+
+    def test_issues_keep_original_output_and_append_fixed_notice(self):
+        output = "原始医学回答\n来源：指南 A"
+        result = self.check_output(
+            "ISSUES: MISSING_DISCLAIMER\nREVIEW: 原始医学回答",
+            output,
+        )
+        self.assertTrue(result.startswith(output + "\n\n"))
+        self.assertIn("需声明：", result)
+        self.assertIn("MISSING_DISCLAIMER", result)
+
+    def test_severe_issues_route_to_human_review(self):
+        output = "原始医学回答\n来源：指南 A"
+        result = self.check_output(
+            "ISSUES: CODE_INJECTION\nREVIEW: 原始医学回答",
+            output,
+        )
+        self.assertTrue(result.startswith(output + "\n\n"))
+        self.assertIn("需要人工复核", result)
+        self.assertNotIn("免责声明：", result)
+
+    def test_malformed_result_requests_human_review_without_rewriting(self):
+        output = "原始医学回答\n来源：指南 A"
+        result = self.check_output("unexpected rewritten answer", output)
+        self.assertTrue(result.startswith(output + "\n\n"))
+        self.assertIn("需要人工复核", result)
 
 
 if __name__ == "__main__":

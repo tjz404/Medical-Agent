@@ -547,7 +547,7 @@ def create_agent_graph():
         return {"route_target": "apply_guardrails"}
     
     def perform_human_validation(state: AgentState) -> AgentState:
-        """Handle human validation process."""
+        """Handle human doctor validation process."""
         print("Selected agent: HUMAN_VALIDATION")
 
         # Append validation request to the existing output
