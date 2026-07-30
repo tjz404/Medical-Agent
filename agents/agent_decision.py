@@ -35,7 +35,6 @@ memory = MemorySaver()
 
 IMAGE_AGENT_BY_TYPE = {
     "CHEST X-RAY": "CHEST_XRAY_AGENT",
-    "SKIN LESION": "SKIN_LESION_AGENT",
 }
 
 
@@ -80,7 +79,6 @@ class AgentConfig:
     2. RAG_AGENT - For specific medical knowledge questions that can be answered from established medical literature. Currently ingested medical knowledge involves 'introduction to brain tumor', 'deep learning techniques to diagnose and detect brain tumors', 'deep learning techniques to diagnose and detect covid / covid-19 from chest x-ray'.
     3. WEB_SEARCH_PROCESSOR_AGENT - For questions about recent medical developments, current outbreaks, or time-sensitive medical information.
     4. CHEST_XRAY_AGENT - For analysis of chest X-ray images to detect abnormalities.
-    5. SKIN_LESION_AGENT - For analysis of skin lesion images to classify them as benign or malignant.
 
     Make your decision based on these guidelines:
     - First, if the user uploads a medical image, route to the matching medical vision agent based on the image type. This takes priority over all text routes.
@@ -113,7 +111,6 @@ class AgentState(MessagesState):
     insufficient_info: bool  # Flag indicating RAG response has insufficient information
     # 已修复：路由节点只通过 AgentState 已声明字段传递下一节点。
     route_target: Optional[str]  # Next graph node selected by a routing node
-    result_image: Optional[str]  # Per-request medical image analysis output
 '''
 | 字段 | 含义 | 谁写入/使用 |
 |---|---|---|
@@ -121,9 +118,9 @@ class AgentState(MessagesState):
 | `agent_name` | 本轮最终经过的 Agent 名称 | 路由和各 Agent 更新，例如 `RAG_AGENT`、`CHEST_XRAY_AGENT, HUMAN_VALIDATION` |
 | `current_input` | 本轮原始用户咨询输入 | 文本字符串，或包含 `text`、`image` 的字典 |
 | `has_image` | 本轮输入是否包含图片 | `analyze_input()` 根据 `current_input` 判断 |
-| `image_type` | 图片分类结果 | 可能为 `BRAIN MRI SCAN`、`CHEST X-RAY`、`SKIN LESION`、`OTHER`、`NON-MEDICAL` |
+| `image_type` | 图片分类结果 | 可能为 `BRAIN MRI SCAN`、`CHEST X-RAY`、`OTHER`、`NON-MEDICAL` |
 | `output` | 当前 Agent 刚生成、尚待后续处理的响应 | 供人工验证提示和输出护栏使用；实际通常是 `AIMessage`，当前类型注解不准确 |
-| `needs_human_validation` | 医学图像诊断是否需要人工确认 | 三个图像 Agent 设置为 `True`，普通对话和 RAG 通常为 `False` |
+| `needs_human_validation` | 医学图像诊断是否需要人工确认 | 图像 Agent 设置为 `True`，普通对话和 RAG 通常为 `False` |
 | `retrieval_confidence` | RAG 检索可信度 | RAG Agent 写入；低于 `0.40` 时转 Web Search |
 | `bypass_routing` | 输入被护栏拦截后是否跳过正常 Agent 路由 | 输入不安全时设置为 `True` |
 | `crisis_type` | 输入护栏识别出的非阻断危机标签 | 危机输入固定路由到 Conversation Agent，并注入响应要求 |
@@ -488,7 +485,7 @@ def create_agent_graph():
         }
 
     # Define Routing Logic
-    def confidence_based_routing(state: AgentState) -> Dict[str, str]:
+    def confidence_based_routing(state: AgentState) -> dict[str, str]:
         """Route based on RAG confidence score and response content."""
         # Debug prints
         print(f"Routing check - Retrieval confidence: {state.get('retrieval_confidence', 0.0)}")
@@ -507,7 +504,7 @@ def create_agent_graph():
         current_input = state["current_input"]
         image_path = current_input.get("image", None)
 
-        print(f"Selected agent: CHEST_XRAY_AGENT")
+        print("Selected agent: CHEST_XRAY_AGENT")
 
         # classify chest x-ray into covid or normal
         predicted_class = AgentConfig.image_analyzer.classify_chest_xray(image_path)
@@ -543,34 +540,7 @@ def create_agent_graph():
             "agent_name": "CHEST_XRAY_AGENT"
         }
     
-    def run_skin_lesion_agent(state: AgentState) -> AgentState:
-        """Handle skin lesion image analysis."""
-
-        current_input = state["current_input"]
-        image_path = current_input.get("image", None)
-        output_path = current_input.get("segmentation_output", None)
-
-        print(f"Selected agent: SKIN_LESION_AGENT")
-
-        # classify chest x-ray into covid or normal
-        predicted_mask = AgentConfig.image_analyzer.segment_skin_lesion(image_path, output_path)
-
-        if predicted_mask:
-            response = AIMessage(content="Following is the analyzed **segmented** output of the uploaded skin lesion image:")
-        else:
-            response = AIMessage(content="The uploaded image is not clear enough to make a diagnosis / the image is not a medical image.")
-
-        # response = AIMessage(content="This would be handled by the skin lesion agent, analyzing the skin image.")
-
-        return {
-            **state,
-            "output": response,
-            "needs_human_validation": True,  # Medical diagnosis always needs validation
-            "agent_name": "SKIN_LESION_AGENT",
-            "result_image": output_path if predicted_mask else None,
-        }
-    
-    def handle_human_validation(state: AgentState) -> Dict:
+    def handle_human_validation(state: AgentState) -> dict:
         """Prepare for human validation if needed."""
         if state.get("needs_human_validation", False):
             return {"route_target": "human_validation"}
@@ -578,7 +548,7 @@ def create_agent_graph():
     
     def perform_human_validation(state: AgentState) -> AgentState:
         """Handle human validation process."""
-        print(f"Selected agent: HUMAN_VALIDATION")
+        print("Selected agent: HUMAN_VALIDATION")
 
         # Append validation request to the existing output
         validation_prompt = f"{state['output'].content}\n\n**Human Validation Required:**\n- If you're a healthcare professional: Please validate the output. Select **Yes** or **No**. If No, provide comments.\n- If you're a patient: Simply click Yes to confirm."
@@ -635,7 +605,6 @@ def create_agent_graph():
     workflow.add_node("RAG_AGENT", run_rag_agent)
     workflow.add_node("WEB_SEARCH_PROCESSOR_AGENT", run_web_search_processor_agent)
     workflow.add_node("CHEST_XRAY_AGENT", run_chest_xray_agent)
-    workflow.add_node("SKIN_LESION_AGENT", run_skin_lesion_agent)
     workflow.add_node("check_validation", handle_human_validation)
     workflow.add_node("human_validation", perform_human_validation)
     workflow.add_node("apply_guardrails", apply_output_guardrails)
@@ -666,7 +635,6 @@ def create_agent_graph():
             "RAG_AGENT": "RAG_AGENT",
             "WEB_SEARCH_PROCESSOR_AGENT": "WEB_SEARCH_PROCESSOR_AGENT",
             "CHEST_XRAY_AGENT": "CHEST_XRAY_AGENT",
-            "SKIN_LESION_AGENT": "SKIN_LESION_AGENT"
         }
     )
     
@@ -677,7 +645,6 @@ def create_agent_graph():
     # RAG_AGENT根据置信度路由给不同的agents
     workflow.add_conditional_edges("RAG_AGENT", confidence_based_routing)
     workflow.add_edge("CHEST_XRAY_AGENT", "check_validation")
-    workflow.add_edge("SKIN_LESION_AGENT", "check_validation")
 
     # 如果有人工验证，完成后路由到护栏节点（依据后面的条件判断是否需要验证）
     workflow.add_edge("human_validation", "apply_guardrails")
@@ -715,7 +682,6 @@ def init_agent_state() -> AgentState:
         "crisis_type": None,
         "insufficient_info": False,
         "route_target": None,
-        "result_image": None,
     }
 
 

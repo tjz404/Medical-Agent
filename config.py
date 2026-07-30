@@ -77,8 +77,6 @@ class MedicalCVConfig:
     def __init__(self):
         self.brain_tumor_model_path = "./agents/image_analysis_agent/brain_tumor_agent/models/brain_tumor_segmentation.pth"
         self.chest_xray_model_path = "./agents/image_analysis_agent/chest_xray_agent/models/covid_chest_xray_model.pth"
-        self.skin_lesion_model_path = "./agents/image_analysis_agent/skin_lesion_agent/models/checkpointN25_.pth.tar"
-        self.skin_lesion_segmentation_output_dir = "./uploads/skin_lesion_output"
         self.llm = create_chat_model(0.1)
 
 
@@ -95,7 +93,6 @@ class ValidationConfig:
             "RAG_AGENT": False,
             "WEB_SEARCH_AGENT": False,
             "CHEST_XRAY_AGENT": True,
-            "SKIN_LESION_AGENT": True,
         }
         self.validation_timeout = 300
         self.default_action = "reject"

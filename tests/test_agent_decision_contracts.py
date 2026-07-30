@@ -31,7 +31,6 @@ class AgentDecisionContractsTest(unittest.TestCase):
         function = find_node("select_low_confidence_route", ast.FunctionDef)
         mapping = {
             "CHEST X-RAY": "CHEST_XRAY_AGENT",
-            "SKIN LESION": "SKIN_LESION_AGENT",
         }
         namespace = {"Optional": Optional, "IMAGE_AGENT_BY_TYPE": mapping}
         exec(compile(ast.Module([function], type_ignores=[]), "agent_decision.py", "exec"), namespace)
@@ -40,7 +39,6 @@ class AgentDecisionContractsTest(unittest.TestCase):
         self.assertEqual(select(False, None), "CONVERSATION_AGENT")
         self.assertEqual(select(True, "BRAIN MRI SCAN"), "CONVERSATION_AGENT")
         self.assertEqual(select(True, "CHEST X-RAY"), "CHEST_XRAY_AGENT")
-        self.assertEqual(select(True, "SKIN LESION"), "SKIN_LESION_AGENT")
         self.assertEqual(select(True, "OTHER"), "CONVERSATION_AGENT")
 
         route_function = find_node("route_to_agent", ast.FunctionDef)
