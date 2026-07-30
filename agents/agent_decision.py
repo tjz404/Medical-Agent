@@ -102,13 +102,14 @@ class AgentConfig:
 class AgentState(MessagesState):
     """State maintained across the workflow."""
     agent_name: Optional[str]  # Current active agent
-    current_input: Optional[Union[str, Dict]]  # Input to be processed
+    current_input: Optional[Union[str, dict]]  # Input to be processed
     has_image: bool  # Whether the current input contains an image
     image_type: Optional[str]  # Type of medical image if present
     output: Optional[str]  # Final output to user
     needs_human_validation: bool  # Whether human validation is required
     retrieval_confidence: float  # Confidence in retrieval (for RAG agent)
     bypass_routing: bool  # Flag to bypass agent routing for guardrails
+    crisis_type: Optional[str]  # Non-blocking crisis label from input guardrails
     insufficient_info: bool  # Flag indicating RAG response has insufficient information
     # 已修复：路由节点只通过 AgentState 已声明字段传递下一节点。
     route_target: Optional[str]  # Next graph node selected by a routing node
@@ -125,6 +126,7 @@ class AgentState(MessagesState):
 | `needs_human_validation` | 医学图像诊断是否需要人工确认 | 三个图像 Agent 设置为 `True`，普通对话和 RAG 通常为 `False` |
 | `retrieval_confidence` | RAG 检索可信度 | RAG Agent 写入；低于 `0.40` 时转 Web Search |
 | `bypass_routing` | 输入被护栏拦截后是否跳过正常 Agent 路由 | 输入不安全时设置为 `True` |
+| `crisis_type` | 输入护栏识别出的非阻断危机标签 | 危机输入固定路由到 Conversation Agent，并注入响应要求 |
 | `insufficient_info` | RAG 是否认为资料不足 | 为 `True` 时转 Web Search |
 | `route_target` | 条件路由选出的下一节点 | 路由节点写入，条件边读取 |
 '''
@@ -179,16 +181,18 @@ def create_agent_graph():
         
         # Check input through guardrails if text is present
         if input_text:
-            is_allowed, message = guardrails.check_input(input_text)
-            if not is_allowed:
+            safety_result = guardrails.check_input_safety(input_text)
+            if not safety_result["safe"]:
                 # If input is blocked, return early with guardrail message
-                print(f"Selected agent: INPUT GUARDRAILS, Message: ", message)
+                message = AIMessage(content=f"I cannot process this request. Reason: {safety_result['reason']}")
+                print("Selected agent: INPUT GUARDRAILS, Message: ", message)
                 return {
                     **state,
                     "messages": message,
                     "agent_name": "INPUT_GUARDRAILS",
                     "has_image": False,
                     "image_type": None,
+                    "crisis_type": None,    # 增加crisis_type字段，用于路由决策
                     "bypass_routing": True  # flag to end flow
                 }
         
@@ -204,6 +208,7 @@ def create_agent_graph():
             **state,
             "has_image": has_image,
             "image_type": image_type,
+            "crisis_type": safety_result.get("crisis") if input_text else None,
             "bypass_routing": False  # Explicitly set to False for normal flow
         }
     
@@ -213,12 +218,15 @@ def create_agent_graph():
             return "apply_guardrails"
         return "route_to_agent"
     
-    def route_to_agent(state: AgentState) -> Dict:
+    def route_to_agent(state: AgentState) -> dict:
         """Make decision about which agent should handle the query."""
         messages = state["messages"]
         current_input = state["current_input"]
         has_image = state["has_image"]
         image_type = state["image_type"]
+
+        if state.get("crisis_type"):
+            return {"agent_name": "CONVERSATION_AGENT", "route_target": "CONVERSATION_AGENT"}
 
         # Medical images only enter implemented image agents.
         if has_image:
@@ -268,13 +276,19 @@ def create_agent_graph():
     def run_conversation_agent(state: AgentState) -> AgentState:
         """Handle general conversation."""
 
-        print(f"Selected agent: CONVERSATION_AGENT")
+        print("Selected agent: CONVERSATION_AGENT")
 
         messages = state["messages"]
         current_input = state["current_input"]
         
         # Prepare input for decision model
+        # now we will check if the input is a crisis situation and provide appropriate guidance
+        # may change to human intervention after putting into use
         input_text = extract_input_text(current_input)
+        crisis_guidance = {
+            "SELF_HARM_CRISIS": "Respond with empathetic crisis support, assess immediate danger, and encourage contacting local emergency services, a crisis hotline, and a trusted person. Do not refuse the user.",
+            "ACUTE_MEDICAL": "Treat this as a possible medical emergency. Advise the user to contact local emergency services or seek immediate in-person care, then give only brief first-aid-safe guidance.",
+        }.get(state.get("crisis_type"), "")
         
         # Create context from recent conversation history
         recent_context = ""
@@ -290,6 +304,8 @@ def create_agent_graph():
         conversation_prompt = f"""User query: {input_text}
 
         Recent conversation context: {recent_context}
+
+        Crisis response requirement: {crisis_guidance or 'None'}
 
         You are an AI-powered Medical Conversation Assistant. Your goal is to facilitate smooth and informative conversations with users, handling both casual and medical-related queries. You must respond naturally while ensuring medical accuracy and clarity.
 
@@ -681,6 +697,7 @@ def init_agent_state() -> AgentState:
         "needs_human_validation": False,
         "retrieval_confidence": 0.0,
         "bypass_routing": False,
+        "crisis_type": None,
         "insufficient_info": False,
         "route_target": None,
         "result_image": None,

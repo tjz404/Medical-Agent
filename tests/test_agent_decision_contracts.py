@@ -72,6 +72,17 @@ class AgentDecisionContractsTest(unittest.TestCase):
         ]
         self.assertEqual(priorities, sorted(priorities))
 
+    def test_crisis_labels_bypass_model_routing(self):
+        route_function = find_node("route_to_agent", ast.FunctionDef)
+        route_source = ast.unparse(route_function)
+        conversation_function = find_node("run_conversation_agent", ast.FunctionDef)
+        conversation_source = ast.unparse(conversation_function)
+
+        self.assertIn("state.get('crisis_type')", route_source)
+        self.assertIn("'route_target': 'CONVERSATION_AGENT'", route_source)
+        self.assertIn("SELF_HARM_CRISIS", conversation_source)
+        self.assertIn("ACUTE_MEDICAL", conversation_source)
+
     def test_text_agents_receive_the_extracted_query_variable(self):
         rag_function = find_node("run_rag_agent", ast.FunctionDef)
         web_function = find_node("run_web_search_processor_agent", ast.FunctionDef)
