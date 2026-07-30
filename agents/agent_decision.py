@@ -513,11 +513,26 @@ def create_agent_graph():
         predicted_class = AgentConfig.image_analyzer.classify_chest_xray(image_path)
 
         if predicted_class == "covid19":
-            response = AIMessage(content="The analysis of the uploaded chest X-ray image indicates a **POSITIVE** result for **COVID-19**.")
+            response = AIMessage(content=(
+                "The AI preliminary analysis of the uploaded chest X-ray image suggests "
+                "findings that may be associated with **COVID-19**. This is not a clinical "
+                "diagnosis and must be reviewed by a qualified healthcare professional, "
+                "along with the patient's symptoms and any necessary laboratory tests."
+            ))
         elif predicted_class == "normal":
-            response = AIMessage(content="The analysis of the uploaded chest X-ray image indicates a **NEGATIVE** result for **COVID-19**, i.e., **NORMAL**.")
+            response = AIMessage(content=(
+                "The AI preliminary analysis of the uploaded chest X-ray image does not show "
+                "obvious findings commonly associated with **COVID-19**. This does not rule "
+                "out infection or other conditions and is not a clinical diagnosis. A qualified "
+                "healthcare professional should interpret the image together with the patient's "
+                "symptoms and any necessary tests."
+            ))
         else:
-            response = AIMessage(content="The uploaded image is not clear enough to make a diagnosis / the image is not a medical image.")
+            response = AIMessage(content=(
+                "The AI could not provide a reliable preliminary analysis of the uploaded "
+                "image. The image may be unclear or may not be a suitable chest X-ray. "
+                "Please have a qualified healthcare professional review it."
+            ))
 
         # response = AIMessage(content="This would be handled by the chest X-ray agent, analyzing the image.")
 

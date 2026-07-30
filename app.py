@@ -514,11 +514,15 @@ def validate_medical_output(
                 "response": original_response
             }
         else:
+            doctor_comments = comments.strip() if comments and comments.strip() else "医生未提供具体意见。"
             return {
                 "status": "rejected",
-                "comments": comments,
-                "message": "**Output requires further review:**",
-                "response": original_response
+                "message": (
+                    "**医生驳回了 AI 的意见。**\n\n"
+                    f"以下是来自医生的意见：\n\n{doctor_comments}\n\n"
+                    "如您仍有不适、症状持续或病情加重，建议尽快前往医院，"
+                    "由专业医生结合实际情况进一步评估。请勿仅依据 AI 结果自行诊断或调整治疗方案。"
+                )
             }
     except HTTPException:
         raise

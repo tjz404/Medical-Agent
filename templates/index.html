@@ -858,20 +858,21 @@
                 // Build validated message HTML with audio controls added
                 const validationMsg = document.createElement("div");
                 validationMsg.className = "message assistant-message";
+                const validationText = result.status === "rejected" ? result.message : result.response;
                 validationMsg.innerHTML = DOMPurify.sanitize(`
-                    <div class="agent-tag">HUMAN_VALIDATED</div>
+                    <div class="agent-tag">${result.status === "rejected" ? "HUMAN_REJECTED" : "HUMAN_VALIDATED"}</div>
                     <div>${renderMarkdown(result.message)}</div>
-                    <div>${renderMarkdown(result.response)}</div>
-                    <div class="audio-controls mt-2">
+                    ${result.status === "validated" ? `<div>${renderMarkdown(result.response)}</div>` : ""}
+                    ${result.status === "validated" ? `<div class="audio-controls mt-2">
                         <button class="btn btn-sm btn-outline-primary play-tts-btn">
                             <i class="fas fa-play"></i> Play Voice Response
                         </button>
-                    </div>
+                    </div>` : ""}
                 `);
                 document.getElementById("chat-body").appendChild(validationMsg);
 
                 // Get clean text for TTS (without markdown)
-                const cleanText = removeMarkdown(result.response);
+                const cleanText = removeMarkdown(validationText);
 
                 // Attach event listener for TTS for validation message
                 const playButton = validationMsg.querySelector('.play-tts-btn');
