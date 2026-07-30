@@ -189,3 +189,4 @@ data/*.azure-backup/
 data/qdrant_db/
 data/docs_db/
 data/fastembed_cache/
+方案.md

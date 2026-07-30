@@ -51,9 +51,12 @@ class RAGConfig:
         self.chunk_size = 512
         self.chunk_overlap = 50
         self.embedding_model = OpenAIEmbeddings(
-            model=os.getenv("embedding_model", "[正向量]qwen3-embedding-8b"),
-            api_key=os.getenv("openai_api_key"),
-            base_url=os.getenv("openai_base_url", "https://hk.chenmoai.cn/v1"),
+            model=os.getenv("embedding_model", "qwen3.7-text-embedding"),
+            dimensions=self.embedding_dim,
+            api_key=os.getenv("embedding_api_key", os.getenv("openai_api_key")),
+            base_url=os.getenv("embedding_base_url", os.getenv("openai_base_url", "https://hk.chenmoai.cn/v1")),
+            chunk_size=20,
+            check_embedding_ctx_length=False,
         )
         self.llm = create_chat_model(0.3)
         self.summarizer_model = create_chat_model(0.5)
