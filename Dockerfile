@@ -41,7 +41,7 @@ RUN pip install --no-cache-dir \
 COPY . .
 
 # Create necessary directories
-RUN mkdir -p uploads/backend uploads/frontend uploads/skin_lesion_output uploads/speech data
+RUN mkdir -p uploads/backend uploads/frontend uploads/speech data
 
 # Expose port
 EXPOSE 8000

@@ -4,6 +4,7 @@ from typing import Dict, Union, Optional, List
 import glob
 import threading
 import time
+import logging
 
 from fastapi import FastAPI, UploadFile, File, Form, HTTPException, Request, Response, Cookie
 from fastapi.responses import JSONResponse, FileResponse, HTMLResponse
@@ -20,6 +21,15 @@ from elevenlabs.client import ElevenLabs
 
 from config import Config
 from agents.agent_decision import process_query
+from i18n import (
+    LOCALE_COOKIE,
+    SUPPORTED_LOCALES,
+    normalize_locale,
+    resolve_locale,
+    validation_text,
+)
+
+logging.basicConfig(format='%(asctime)s - %(levelname)s - %(message)s')
 
 # Load configuration
 config = Config()
@@ -91,11 +101,10 @@ app.add_middleware(
 # Set up directories
 UPLOAD_FOLDER = "uploads/backend"
 FRONTEND_UPLOAD_FOLDER = "uploads/frontend"
-SKIN_LESION_OUTPUT = config.medical_cv.skin_lesion_segmentation_output_dir
 SPEECH_DIR = "uploads/speech"
 
 # Create directories if they don't exist
-for directory in [UPLOAD_FOLDER, FRONTEND_UPLOAD_FOLDER, SKIN_LESION_OUTPUT, SPEECH_DIR]:
+for directory in [UPLOAD_FOLDER, FRONTEND_UPLOAD_FOLDER, SPEECH_DIR]:
     os.makedirs(directory, exist_ok=True)
 
 # Mount static files directory
@@ -214,14 +223,24 @@ class SpeechRequest(BaseModel):
     text: str
     voice_id: str = "EXAMPLE_VOICE_ID"  # Default voice ID
 
+class LocaleRequest(BaseModel):
+    locale: str
+
+class LLMSettingsRequest(BaseModel):
+    chat_model: Optional[str] = None
+    openai_api_key: Optional[str] = None
+    openai_base_url: Optional[str] = None
+    embedding_model: Optional[str] = None
+    embedding_api_key: Optional[str] = None
+    embedding_base_url: Optional[str] = None
+    settings_password: Optional[str] = None  # 用于验证身份
+
 
 # Human validation is a follow-up to a completed diagnosis. Keep the original
 # result server-side so validation cannot accidentally become a new chat query.
 VALIDATION_TTL_SECONDS = 30 * 60
 pending_validations: Dict[str, Dict[str, Union[str, float]]] = {}
 pending_validations_lock = threading.Lock()
-pending_result_images: Dict[str, Dict[str, Union[str, float]]] = {}
-pending_result_images_lock = threading.Lock()
 
 
 def extract_diagnosis(response_text: str) -> str:
@@ -293,70 +312,48 @@ def delete_session_cookie(response: Response) -> None:
     )
 
 
-def remember_result_image(session_id: str, response_data: Dict) -> Optional[str]:
-    """Register a generated image for session-scoped retrieval."""
-    result_path = response_data.get("result_image")
-    if not result_path:
-        return None
-
-    output_dir = os.path.abspath(SKIN_LESION_OUTPUT)
-    result_path = os.path.abspath(result_path)
-    if os.path.dirname(result_path) != output_dir or not os.path.isfile(result_path):
-        return None
-
-    result_id = str(uuid.uuid4())
-    with pending_result_images_lock:
-        now = time.time()
-        expired = [
-            image_id
-            for image_id, image in pending_result_images.items()
-            if image["expires_at"] <= now
-        ]
-        for image_id in expired:
-            expired_image = pending_result_images.pop(image_id)
-            try:
-                os.remove(expired_image["path"])
-            except FileNotFoundError:
-                pass
-        pending_result_images[result_id] = {
-            "session_id": session_id,
-            "path": result_path,
-            "expires_at": now + VALIDATION_TTL_SECONDS,
-        }
-    return f"/result-images/{result_id}"
+def request_locale(request: Request, locale_cookie: Optional[str] = None) -> str:
+    """Resolve the response language: explicit choice, then browser, then English."""
+    return resolve_locale(locale_cookie, request.headers.get("accept-language"))
 
 
-@app.get("/result-images/{result_id}")
-def get_result_image(result_id: str, session_id: Optional[str] = Cookie(None)):
-    """Return a medical result image only to the session that generated it."""
-    with pending_result_images_lock:
-        result = pending_result_images.get(result_id)
-        if result is None or result["expires_at"] <= time.time():
-            if result is not None:
-                pending_result_images.pop(result_id, None)
-                try:
-                    os.remove(result["path"])
-                except FileNotFoundError:
-                    pass
-            raise HTTPException(status_code=404, detail="Result image not found or expired.")
-        if not session_id or result["session_id"] != session_id:
-            raise HTTPException(status_code=403, detail="This result image belongs to another session.")
-        result_path = result["path"]
-
-    if not os.path.isfile(result_path):
-        raise HTTPException(status_code=404, detail="Result image not found or expired.")
-    return FileResponse(
-        result_path,
-        media_type="image/png",
-        headers={"Cache-Control": "private, no-store"},
+def set_locale_cookie(response: Response, locale: str) -> None:
+    """Remember an explicit language choice. Readable by JS so the UI can render it."""
+    response.set_cookie(
+        key=LOCALE_COOKIE,
+        value=locale,
+        httponly=False,
+        secure=True,
+        samesite="lax",
+        max_age=365 * 24 * 60 * 60,
     )
 
+
 @app.get("/", response_class=HTMLResponse)
-async def index(request: Request):
+async def index(request: Request, locale: Optional[str] = Cookie(None)):
     """Serve the main HTML page with a fresh conversation."""
-    response = templates.TemplateResponse("index.html", {"request": request})
+    resolved = request_locale(request, locale)
+    response = templates.TemplateResponse(
+        "index.html",
+        {"request": request, "locale": resolved},
+    )
     delete_session_cookie(response)
+    # Pin the resolved locale so the UI and the backend agree from the first turn.
+    set_locale_cookie(response, resolved)
     return response
+
+
+@app.post("/locale")
+def set_locale(payload: LocaleRequest, response: Response):
+    """Record an explicit language choice for later requests."""
+    locale = normalize_locale(payload.locale)
+    if not locale:
+        raise HTTPException(
+            status_code=400,
+            detail=f"locale must be one of: {', '.join(SUPPORTED_LOCALES)}.",
+        )
+    set_locale_cookie(response, locale)
+    return {"status": "success", "locale": locale}
 
 
 @app.post("/conversation/clear", status_code=204)
@@ -373,9 +370,11 @@ def health_check():
 
 @app.post("/chat")
 def chat(
-    request: QueryRequest, 
-    response: Response, 
+    request: QueryRequest,
+    http_request: Request,
+    response: Response,
     session_id: Optional[str] = Cookie(None),
+    locale: Optional[str] = Cookie(None),
 ):
     """Process user text query through the multi-agent system."""
     if len(request.query) > config.api.max_speech_text_length:
@@ -384,13 +383,19 @@ def chat(
     # Generate session ID for cookie if it doesn't exist
     if not session_id:
         session_id = str(uuid.uuid4())
-    
+
+    resolved_locale = request_locale(http_request, locale)
+
     try:
         # 检查模型 API 凭证
         ensure_model_credentials()
         # response_data['messages'] 是按时间顺序保存的完整对话消息列表
         # 进行查询处理
-        response_data = process_query(request.query, session_id=session_id)
+        response_data = process_query(
+            request.query,
+            session_id=session_id,
+            locale=resolved_locale,
+        )
         response_text = response_data['messages'][-1].content
         
         # Set session cookie
@@ -399,14 +404,15 @@ def chat(
         # 构建返回结果
         result = {
             "status": "success",
-            "response": response_text, 
-            "agent": response_data["agent_name"]
+            "response": response_text,
+            "agent": response_data["agent_name"],
+            "locale": resolved_locale,
         }
 
         validation_id = remember_pending_validation(session_id, response_data, response_text)
         if validation_id:
             result["validation_id"] = validation_id
-        
+
         return result
     except HTTPException:
         raise
@@ -415,10 +421,12 @@ def chat(
 
 @app.post("/upload")
 async def upload_image(
+    http_request: Request,
     response: Response,
-    image: UploadFile = File(...), 
+    image: UploadFile = File(...),
     text: str = Form(""),
     session_id: Optional[str] = Cookie(None),
+    locale: Optional[str] = Cookie(None),
 ):
     """Process medical image uploads with optional text input."""
     if len(text) > config.api.max_speech_text_length:
@@ -440,39 +448,40 @@ async def upload_image(
         session_id = str(uuid.uuid4())
 
     ensure_model_credentials()
-    
+
+    resolved_locale = request_locale(http_request, locale)
+
     # Save file securely
     request_id = str(uuid.uuid4())
     filename = secure_filename(f"{request_id}_{image.filename}")
     file_path = os.path.join(UPLOAD_FOLDER, filename)
-    segmentation_path = os.path.join(SKIN_LESION_OUTPUT, f"{request_id}_segmentation.png")
-    image_url = None
     try:
         await save_upload_with_limit(
             image,
             file_path,
             config.api.max_image_upload_size * 1024 * 1024,
         )
-        query = {"text": text, "image": file_path, "segmentation_output": segmentation_path}
-        response_data = process_query(query, session_id=session_id)
+        query = {"text": text, "image": file_path}
+        response_data = process_query(
+            query,
+            session_id=session_id,
+            locale=resolved_locale,
+        )
         response_text = response_data['messages'][-1].content
 
         # Set session cookie
         set_session_cookie(response, session_id)
 
-        # Check if the agent is skin lesion segmentation and find the image path
         result = {
             "status": "success",
-            "response": response_text, 
-            "agent": response_data["agent_name"]
+            "response": response_text,
+            "agent": response_data["agent_name"],
+            "locale": resolved_locale,
         }
 
         validation_id = remember_pending_validation(session_id, response_data, response_text)
         if validation_id:
             result["validation_id"] = validation_id
-        
-        if image_url := remember_result_image(session_id, response_data):
-            result["result_image"] = image_url
         
         return result
     except HTTPException:
@@ -481,16 +490,16 @@ async def upload_image(
         raise_model_error(e)
     finally:
         remove_file(file_path)
-        if not image_url:
-            remove_file(segmentation_path)
 
 @app.post("/validate")
 def validate_medical_output(
+    http_request: Request,
     response: Response,
-    validation_result: str = Form(...), 
+    validation_result: str = Form(...),
     validation_id: str = Form(...),
     comments: Optional[str] = Form(None),
-    session_id: Optional[str] = Cookie(None)
+    session_id: Optional[str] = Cookie(None),
+    locale: Optional[str] = Cookie(None),
 ):
     """Handle human validation for medical AI outputs."""
     # A validation task must be created by /chat or /upload first.
@@ -501,6 +510,8 @@ def validate_medical_output(
     if normalized_result not in {"yes", "no"}:
         raise HTTPException(status_code=400, detail="validation_result must be either 'yes' or 'no'.")
 
+    resolved_locale = request_locale(http_request, locale)
+
     try:
         # Set session cookie
         set_session_cookie(response, session_id)
@@ -510,15 +521,22 @@ def validate_medical_output(
         if normalized_result == 'yes':
             return {
                 "status": "validated",
-                "message": "**Output confirmed by human validator:**",
-                "response": original_response
+                "message": validation_text("confirmed", resolved_locale),
+                "response": original_response,
+                "locale": resolved_locale,
             }
         else:
+            doctor_comments = (
+                comments.strip()
+                if comments and comments.strip()
+                else validation_text("no_comments", resolved_locale)
+            )
             return {
                 "status": "rejected",
-                "comments": comments,
-                "message": "**Output requires further review:**",
-                "response": original_response
+                "message": validation_text(
+                    "rejected", resolved_locale, comments=doctor_comments
+                ),
+                "locale": resolved_locale,
             }
     except HTTPException:
         raise
@@ -679,6 +697,108 @@ async def request_entity_too_large(request, exc):
             "response": getattr(exc, "detail", "Uploaded file is too large."),
         }
     )
+
+@app.get("/api/settings")
+def get_settings(settings_password: Optional[str] = None):
+    """Get current LLM settings (masked API keys for security)."""
+    from config import get_runtime_config
+
+    # 可选的密码保护
+    required_password = os.getenv("SETTINGS_PASSWORD")
+    if required_password and settings_password != required_password:
+        raise HTTPException(status_code=403, detail="Invalid settings password")
+
+    return {
+        "chat_model": get_runtime_config("chat_model", "[特价Pro]gpt-5.6-luna"),
+        "openai_base_url": get_runtime_config("openai_base_url", "https://hk.chenmoai.cn/v1"),
+        "openai_api_key_masked": "***" + (get_runtime_config("openai_api_key") or "")[-4:],
+        "embedding_model": get_runtime_config("embedding_model", "qwen3.7-text-embedding"),
+        "embedding_base_url": get_runtime_config("embedding_base_url", get_runtime_config("openai_base_url", "https://hk.chenmoai.cn/v1")),
+        "embedding_api_key_masked": "***" + (get_runtime_config("embedding_api_key") or get_runtime_config("openai_api_key") or "")[-4:],
+    }
+
+@app.post("/api/settings")
+def update_settings(settings: LLMSettingsRequest):
+    """Update LLM settings at runtime. Requires SETTINGS_PASSWORD if configured."""
+    from config import set_runtime_config
+
+    # 可选的密码保护
+    required_password = os.getenv("SETTINGS_PASSWORD")
+    if required_password and settings.settings_password != required_password:
+        raise HTTPException(status_code=403, detail="Invalid settings password")
+
+    # 只更新非空字段
+    if settings.chat_model:
+        print(f"[Settings] Updating chat_model to: {settings.chat_model}")
+        set_runtime_config("chat_model", settings.chat_model)
+    if settings.openai_api_key:
+        print("[Settings] Updating openai_api_key")
+        set_runtime_config("openai_api_key", settings.openai_api_key)
+    if settings.openai_base_url:
+        print(f"[Settings] Updating openai_base_url to: {settings.openai_base_url}")
+        set_runtime_config("openai_base_url", settings.openai_base_url)
+    if settings.embedding_model:
+        print(f"[Settings] Updating embedding_model to: {settings.embedding_model}")
+        set_runtime_config("embedding_model", settings.embedding_model)
+    if settings.embedding_api_key:
+        print("[Settings] Updating embedding_api_key")
+        set_runtime_config("embedding_api_key", settings.embedding_api_key)
+    if settings.embedding_base_url:
+        print(f"[Settings] Updating embedding_base_url to: {settings.embedding_base_url}")
+        set_runtime_config("embedding_base_url", settings.embedding_base_url)
+
+    return {"status": "updated", "message": "Settings updated successfully. Changes will apply to new requests."}
+
+@app.post("/api/settings/reset")
+def reset_settings(settings_password: Optional[str] = None):
+    """Clear all runtime overrides, reverting to .env values."""
+    from config import clear_runtime_overrides
+
+    required_password = os.getenv("SETTINGS_PASSWORD")
+    if required_password and settings_password != required_password:
+        raise HTTPException(status_code=403, detail="Invalid settings password")
+
+    clear_runtime_overrides()
+    print("[Settings] All runtime overrides cleared, using .env values")
+    return {"status": "reset", "message": "All settings reset to .env defaults."}
+
+@app.get("/api/models")
+def list_models(base_url: Optional[str] = None, api_key: Optional[str] = None, settings_password: Optional[str] = None):
+    """Fetch available models from the OpenAI-compatible API."""
+    from config import get_runtime_config
+    import requests
+
+    required_password = os.getenv("SETTINGS_PASSWORD")
+    if required_password and settings_password != required_password:
+        raise HTTPException(status_code=403, detail="Invalid settings password")
+
+    # Use provided values or fall back to current config
+    # Normalize base_url: remove trailing /v1 if present, we'll add it back
+    url = (base_url or get_runtime_config("openai_base_url", "https://hk.chenmoai.cn/v1")).rstrip("/")
+    url = url.removesuffix("/v1")
+    key = api_key or get_runtime_config("openai_api_key")
+
+    if not key:
+        raise HTTPException(status_code=400, detail="API key not configured")
+
+    try:
+        response = requests.get(
+            f"{url}/v1/models",
+            headers={"Authorization": f"Bearer {key}"},
+            timeout=10
+        )
+        response.raise_for_status()
+        data = response.json()
+
+        # Extract model IDs from the response
+        models = []
+        if "data" in data and isinstance(data["data"], list):
+            models = [m.get("id") for m in data["data"] if m.get("id")]
+
+        return {"status": "success", "models": models}
+    except requests.exceptions.RequestException as e:
+        print(f"[Models] Failed to fetch models: {e}")
+        raise HTTPException(status_code=502, detail=f"Failed to fetch models: {str(e)}")
 
 if __name__ == "__main__":
     uvicorn.run(app, host=config.api.host, port=config.api.port)

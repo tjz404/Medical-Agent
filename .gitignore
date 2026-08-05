@@ -190,3 +190,7 @@ data/qdrant_db/
 data/docs_db/
 data/fastembed_cache/
 方案.md
+
+# Backup files and utility scripts
+*.backup
+reset_settings.sh

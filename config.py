@@ -1,6 +1,7 @@
 """Configuration for the Multi-Agent Medical Chatbot."""
 
 import os
+import threading
 
 from dotenv import load_dotenv
 from langchain_openai import ChatOpenAI, OpenAIEmbeddings
@@ -8,31 +9,64 @@ from langchain_openai import ChatOpenAI, OpenAIEmbeddings
 load_dotenv()
 
 
+# 运行时配置覆盖层（优先级高于 .env）
+_runtime_overrides = {}
+_runtime_lock = threading.Lock()
+
+
+def set_runtime_config(key: str, value: str):
+    """Set a runtime configuration override."""
+    with _runtime_lock:
+        _runtime_overrides[key] = value
+
+
+def get_runtime_config(key: str, default=None):
+    """Get configuration value: runtime override > env var > default."""
+    with _runtime_lock:
+        if key in _runtime_overrides:
+            return _runtime_overrides[key]
+    return os.getenv(key, default)
+
+
+def clear_runtime_overrides():
+    """Clear all runtime configuration overrides."""
+    with _runtime_lock:
+        _runtime_overrides.clear()
+
+
 def create_chat_model(temperature):
     """Create a chat model through the OpenAI-compatible proxy."""
     return ChatOpenAI(
-        model=os.getenv("chat_model", "[特价Pro]gpt-5.6-luna"),
-        api_key=os.getenv("openai_api_key"),
-        base_url=os.getenv("openai_base_url", "https://hk.chenmoai.cn/v1"),
+        model=get_runtime_config("chat_model", "[特价Pro]gpt-5.6-luna"),
+        api_key=get_runtime_config("openai_api_key"),
+        base_url=get_runtime_config("openai_base_url", "https://hk.chenmoai.cn/v1"),
         temperature=temperature,
     )
 
 
 # 决策模型，温度 0.1
 class AgentDecisoinConfig:
-    def __init__(self):
-        self.llm = create_chat_model(0.1)
+    @property
+    def llm(self):
+        """Lazily create LLM so runtime config changes take effect."""
+        return create_chat_model(0.1)
 
 # 会话模型，温度0.7
 class ConversationConfig:
-    def __init__(self):
-        self.llm = create_chat_model(0.7)
+    @property
+    def llm(self):
+        """Lazily create LLM so runtime config changes take effect."""
+        return create_chat_model(0.7)
 
 
 class WebSearchConfig:
     def __init__(self):
-        self.llm = create_chat_model(0.3)
         self.context_limit = 20
+
+    @property
+    def llm(self):
+        """Lazily create LLM so runtime config changes take effect."""
+        return create_chat_model(0.3)
 
 
 class RAGConfig:
@@ -50,18 +84,6 @@ class RAGConfig:
         self.collection_name = "medical_assistance_rag"
         self.chunk_size = 512
         self.chunk_overlap = 50
-        self.embedding_model = OpenAIEmbeddings(
-            model=os.getenv("embedding_model", "qwen3.7-text-embedding"),
-            dimensions=self.embedding_dim,
-            api_key=os.getenv("embedding_api_key", os.getenv("openai_api_key")),
-            base_url=os.getenv("embedding_base_url", os.getenv("openai_base_url", "https://hk.chenmoai.cn/v1")),
-            chunk_size=20,
-            check_embedding_ctx_length=False,
-        )
-        self.llm = create_chat_model(0.3)
-        self.summarizer_model = create_chat_model(0.5)
-        self.chunker_model = create_chat_model(0.0)
-        self.response_generator_model = create_chat_model(0.3)
         self.top_k = 5
         self.vector_search_type = "similarity"
         self.huggingface_token = os.getenv("HUGGINGFACE_TOKEN")
@@ -72,14 +94,48 @@ class RAGConfig:
         self.min_retrieval_confidence = 0.40
         self.context_limit = 20
 
+    @property
+    def embedding_model(self):
+        """Lazily create embedding model so runtime config changes take effect."""
+        return OpenAIEmbeddings(
+            model=get_runtime_config("embedding_model", "qwen3.7-text-embedding"),
+            dimensions=self.embedding_dim,
+            api_key=get_runtime_config("embedding_api_key", get_runtime_config("openai_api_key")),
+            base_url=get_runtime_config("embedding_base_url", get_runtime_config("openai_base_url", "https://hk.chenmoai.cn/v1")),
+            chunk_size=20,
+            check_embedding_ctx_length=False,
+        )
+
+    @property
+    def llm(self):
+        """Lazily create LLM so runtime config changes take effect."""
+        return create_chat_model(0.3)
+
+    @property
+    def summarizer_model(self):
+        """Lazily create LLM so runtime config changes take effect."""
+        return create_chat_model(0.5)
+
+    @property
+    def chunker_model(self):
+        """Lazily create LLM so runtime config changes take effect."""
+        return create_chat_model(0.0)
+
+    @property
+    def response_generator_model(self):
+        """Lazily create LLM so runtime config changes take effect."""
+        return create_chat_model(0.3)
+
 
 class MedicalCVConfig:
     def __init__(self):
         self.brain_tumor_model_path = "./agents/image_analysis_agent/brain_tumor_agent/models/brain_tumor_segmentation.pth"
         self.chest_xray_model_path = "./agents/image_analysis_agent/chest_xray_agent/models/covid_chest_xray_model.pth"
-        self.skin_lesion_model_path = "./agents/image_analysis_agent/skin_lesion_agent/models/checkpointN25_.pth.tar"
-        self.skin_lesion_segmentation_output_dir = "./uploads/skin_lesion_output"
-        self.llm = create_chat_model(0.1)
+
+    @property
+    def llm(self):
+        """Lazily create LLM so runtime config changes take effect."""
+        return create_chat_model(0.1)
 
 
 class SpeechConfig:
@@ -95,7 +151,6 @@ class ValidationConfig:
             "RAG_AGENT": False,
             "WEB_SEARCH_AGENT": False,
             "CHEST_XRAY_AGENT": True,
-            "SKIN_LESION_AGENT": True,
         }
         self.validation_timeout = 300
         self.default_action = "reject"
@@ -111,6 +166,20 @@ class APIConfig:
         self.max_image_upload_size = 5
         self.max_audio_upload_size = 10
         self.max_speech_text_length = 5000
+
+
+class EmergencyContactsConfig:
+    """Deployment-level emergency contacts used by the fixed crisis responses.
+
+    `region` gates everything: until a deployment declares which region it serves,
+    the configured numbers are ignored and generic wording is used instead, so one
+    region's emergency number is never shown to a user somewhere else.
+    """
+
+    def __init__(self):
+        self.region = os.getenv("EMERGENCY_REGION", "").strip()
+        self.emergency_service = os.getenv("EMERGENCY_SERVICE_CONTACT", "").strip()
+        self.self_harm_hotline = os.getenv("SELF_HARM_CRISIS_CONTACT", "").strip()
 
 
 class UIConfig:
@@ -130,6 +199,7 @@ class Config:
         self.api = APIConfig()
         self.speech = SpeechConfig()
         self.validation = ValidationConfig()
+        self.emergency_contacts = EmergencyContactsConfig()
         self.ui = UIConfig()
         self.eleven_labs_api_key = os.getenv("ELEVEN_LABS_API_KEY")
         self.tavily_api_key = os.getenv("TAVILY_API_KEY")
