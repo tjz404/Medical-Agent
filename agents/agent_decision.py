@@ -18,10 +18,12 @@ from agents.rag_agent import MedicalRAG
 from agents.web_search_processor_agent import WebSearchProcessorAgent
 from agents.image_analysis_agent import ImageAnalysisAgent
 from agents.guardrails.local_guardrails import LocalGuardrails
+from agents.crisis_response import build_crisis_response, normalize_crisis_type
 
 from langgraph.checkpoint.memory import MemorySaver
 
 from config import Config
+from i18n import DEFAULT_LOCALE, language_name, validation_text
 
 load_dotenv()
 
@@ -108,7 +110,9 @@ class AgentState(MessagesState):
     retrieval_confidence: float  # Confidence in retrieval (for RAG agent)
     bypass_routing: bool  # Flag to bypass agent routing for guardrails
     crisis_type: Optional[str]  # Non-blocking crisis label from input guardrails
+    crisis_category: Optional[str]  # Normalized crisis type actually used for the response
     insufficient_info: bool  # Flag indicating RAG response has insufficient information
+    locale: Optional[str]  # Response language for all fixed, non-model text
     # 已修复：路由节点只通过 AgentState 已声明字段传递下一节点。
     route_target: Optional[str]  # Next graph node selected by a routing node
 '''
@@ -123,8 +127,10 @@ class AgentState(MessagesState):
 | `needs_human_validation` | 医学图像诊断是否需要人工确认 | 图像 Agent 设置为 `True`，普通对话和 RAG 通常为 `False` |
 | `retrieval_confidence` | RAG 检索可信度 | RAG Agent 写入；低于 `0.40` 时转 Web Search |
 | `bypass_routing` | 输入被护栏拦截后是否跳过正常 Agent 路由 | 输入不安全时设置为 `True` |
-| `crisis_type` | 输入护栏识别出的非阻断危机标签 | 危机输入固定路由到 Conversation Agent，并注入响应要求 |
+| `crisis_type` | 输入护栏识别出的非阻断危机标签 | 非空时固定路由到 `CRISIS_AGENT`，不再调用任何生成模型 |
+| `crisis_category` | 标准化后的危机类型 | `CRISIS_AGENT` 写入，取值为 `ACUTE_MEDICAL`、`SELF_HARM_CRISIS`、`UNSPECIFIED_CRISIS` |
 | `insufficient_info` | RAG 是否认为资料不足 | 为 `True` 时转 Web Search |
+| `locale` | 本轮固定文案使用的语言 | 由 HTTP 层解析后传入，取值 `en` 或 `zh` |
 | `route_target` | 条件路由选出的下一节点 | 路由节点写入，条件边读取 |
 '''
 
@@ -192,7 +198,20 @@ def create_agent_graph():
                     "crisis_type": None,    # 增加crisis_type字段，用于路由决策
                     "bypass_routing": True  # flag to end flow
                 }
-        
+
+            # 危机判定后立即结束分析：这一步必须早于图片分析，
+            # 因此”危机文字 + 图片”不会再调用图像模型。
+            crisis_type = safety_result.get("crisis")
+            if crisis_type:
+                print(f"Selected agent: CRISIS_AGENT (early detection), raw label: '{crisis_type}', crisis_category: {crisis_type}, locale: {state.get('locale') or DEFAULT_LOCALE}")
+                return {
+                    **state,
+                    "has_image": False,
+                    "image_type": None,
+                    "crisis_type": crisis_type,
+                    "bypass_routing": False,
+                }
+
         # Original image processing code
         if isinstance(current_input, dict) and "image" in current_input:
             has_image = True
@@ -205,7 +224,8 @@ def create_agent_graph():
             **state,
             "has_image": has_image,
             "image_type": image_type,
-            "crisis_type": safety_result.get("crisis") if input_text else None,
+            # 走到这里说明没有危机标签，上面的分支已经处理过所有危机输入。
+            "crisis_type": None,
             "bypass_routing": False  # Explicitly set to False for normal flow
         }
     
@@ -222,8 +242,9 @@ def create_agent_graph():
         has_image = state["has_image"]
         image_type = state["image_type"]
 
+        # 危机输入不经过决策模型，直接交给确定性的危机节点。
         if state.get("crisis_type"):
-            return {"agent_name": "CONVERSATION_AGENT", "route_target": "CONVERSATION_AGENT"}
+            return {"agent_name": "CRISIS_AGENT", "route_target": "CRISIS_AGENT"}
 
         # Medical images only enter implemented image agents.
         if has_image:
@@ -269,6 +290,38 @@ def create_agent_graph():
             route_target = "CONVERSATION_AGENT"
         return {"agent_name": route_target, "route_target": route_target}
 
+    def run_crisis_agent(state: AgentState) -> AgentState:
+        """Return a fixed crisis response without calling any model.
+
+        This node writes to `messages` and goes straight to END, so the response
+        never reaches the LLM-based output guardrails and cannot be rewritten.
+        The user's own text is not interpolated into the template.
+        """
+        crisis_category = normalize_crisis_type(state.get("crisis_type"))
+        locale = state.get("locale") or DEFAULT_LOCALE
+
+        # 只记录标准化后的枚举值，不写入用户原文，避免危机内容进入日志。
+        print(
+            f"Selected agent: CRISIS_AGENT, raw label: {state.get('crisis_type')!r}, "
+            f"crisis_category: {crisis_category}, locale: {locale}"
+        )
+
+        response = AIMessage(
+            content=build_crisis_response(
+                crisis_category,
+                config.emergency_contacts,
+                locale,
+            )
+        )
+
+        return {
+            **state,
+            "messages": response,
+            "agent_name": "CRISIS_AGENT",
+            "crisis_category": crisis_category,
+            "needs_human_validation": False,
+        }
+
     # Define agent execution functions (these will be implemented in their respective modules)
     def run_conversation_agent(state: AgentState) -> AgentState:
         """Handle general conversation."""
@@ -278,15 +331,10 @@ def create_agent_graph():
         messages = state["messages"]
         current_input = state["current_input"]
         
-        # Prepare input for decision model
-        # now we will check if the input is a crisis situation and provide appropriate guidance
-        # may change to human intervention after putting into use
+        # 危机输入由 CRISIS_AGENT 用固定模板处理，不会到达这里。
         input_text = extract_input_text(current_input)
-        crisis_guidance = {
-            "SELF_HARM_CRISIS": "Respond with empathetic crisis support, assess immediate danger, and encourage contacting local emergency services, a crisis hotline, and a trusted person. Do not refuse the user.",
-            "ACUTE_MEDICAL": "Treat this as a possible medical emergency. Advise the user to contact local emergency services or seek immediate in-person care, then give only brief first-aid-safe guidance.",
-        }.get(state.get("crisis_type"), "")
-        
+        response_language = language_name(state.get("locale") or DEFAULT_LOCALE)
+
         # Create context from recent conversation history
         recent_context = ""
         for msg in messages:#[-20:]:  # Get last 10 exchanges (20 messages)  # currently considering complete history - limit control from config
@@ -302,7 +350,7 @@ def create_agent_graph():
 
         Recent conversation context: {recent_context}
 
-        Crisis response requirement: {crisis_guidance or 'None'}
+        Reply in this language: {response_language}
 
         You are an AI-powered Medical Conversation Assistant. Your goal is to facilitate smooth and informative conversations with users, handling both casual and medical-related queries. You must respond naturally while ensuring medical accuracy and clarity.
 
@@ -381,6 +429,7 @@ def create_agent_graph():
         messages = state["messages"]
         query = extract_input_text(state["current_input"])
         rag_context_limit = config.rag.context_limit
+        response_language = language_name(state.get("locale") or DEFAULT_LOCALE)
 
         recent_context = ""
         for msg in messages[-rag_context_limit:]:# limit controlled from config
@@ -392,7 +441,7 @@ def create_agent_graph():
                 recent_context += f"Assistant: {msg.content}\n"
 
         # 根据问题和对话记录，调用RAG模型执行查询
-        response = rag_agent.process_query(query, chat_history=recent_context)
+        response = rag_agent.process_query(query, chat_history=recent_context, response_language=response_language)
         retrieval_confidence = response.get("confidence", 0.0)  # Default to 0.0 if not provided
 
         print(f"Retrieval Confidence: {retrieval_confidence}")
@@ -451,9 +500,10 @@ def create_agent_graph():
 
         print("Selected agent: WEB_SEARCH_PROCESSOR_AGENT")
         print("[WEB_SEARCH_PROCESSOR_AGENT] Processing Web Search Results...")
-        
+
         messages = state["messages"]
         web_search_context_limit = config.web_search.context_limit
+        response_language = language_name(state.get("locale") or DEFAULT_LOCALE)
 
         recent_context = ""
         for msg in messages[-web_search_context_limit:]: # limit controlled from config
@@ -467,7 +517,7 @@ def create_agent_graph():
         web_search_processor = WebSearchProcessorAgent(config)
 
         query = extract_input_text(state["current_input"])
-        processed_response = web_search_processor.process_web_search_results(query=query, chat_history=recent_context)
+        processed_response = web_search_processor.process_web_search_results(query=query, chat_history=recent_context, response_language=response_language)
 
         # print("######### DEBUG WEB SEARCH:", processed_response)
         
@@ -503,35 +553,54 @@ def create_agent_graph():
 
         current_input = state["current_input"]
         image_path = current_input.get("image", None)
+        locale = state.get("locale") or DEFAULT_LOCALE
 
         print("Selected agent: CHEST_XRAY_AGENT")
 
         # classify chest x-ray into covid or normal
         predicted_class = AgentConfig.image_analyzer.classify_chest_xray(image_path)
 
-        if predicted_class == "covid19":
-            response = AIMessage(content=(
-                "The AI preliminary analysis of the uploaded chest X-ray image suggests "
-                "findings that may be associated with **COVID-19**. This is not a clinical "
-                "diagnosis and must be reviewed by a qualified healthcare professional, "
-                "along with the patient's symptoms and any necessary laboratory tests."
-            ))
-        elif predicted_class == "normal":
-            response = AIMessage(content=(
-                "The AI preliminary analysis of the uploaded chest X-ray image does not show "
-                "obvious findings commonly associated with **COVID-19**. This does not rule "
-                "out infection or other conditions and is not a clinical diagnosis. A qualified "
-                "healthcare professional should interpret the image together with the patient's "
-                "symptoms and any necessary tests."
-            ))
+        if locale == "zh":
+            if predicted_class == "covid19":
+                response = AIMessage(content=(
+                    "AI 对上传的胸部 X 光图像的初步分析表明，发现可能与 **COVID-19** 相关。"
+                    "这不是临床诊断，必须由合格的医疗专业人员进行复核，"
+                    "并结合患者的症状和任何必要的实验室检查。"
+                ))
+            elif predicted_class == "normal":
+                response = AIMessage(content=(
+                    "AI 对上传的胸部 X 光图像的初步分析未显示通常与 **COVID-19** 相关的明显发现。"
+                    "这并不能排除感染或其他疾病，也不是临床诊断。"
+                    "合格的医疗专业人员应结合患者的症状和任何必要的检查来解读该图像。"
+                ))
+            else:
+                response = AIMessage(content=(
+                    "AI 无法对上传的图像提供可靠的初步分析。"
+                    "图像可能不清晰或可能不是合适的胸部 X 光片。"
+                    "请让合格的医疗专业人员进行复核。"
+                ))
         else:
-            response = AIMessage(content=(
-                "The AI could not provide a reliable preliminary analysis of the uploaded "
-                "image. The image may be unclear or may not be a suitable chest X-ray. "
-                "Please have a qualified healthcare professional review it."
-            ))
-
-        # response = AIMessage(content="This would be handled by the chest X-ray agent, analyzing the image.")
+            if predicted_class == "covid19":
+                response = AIMessage(content=(
+                    "The AI preliminary analysis of the uploaded chest X-ray image suggests "
+                    "findings that may be associated with **COVID-19**. This is not a clinical "
+                    "diagnosis and must be reviewed by a qualified healthcare professional, "
+                    "along with the patient's symptoms and any necessary laboratory tests."
+                ))
+            elif predicted_class == "normal":
+                response = AIMessage(content=(
+                    "The AI preliminary analysis of the uploaded chest X-ray image does not show "
+                    "obvious findings commonly associated with **COVID-19**. This does not rule "
+                    "out infection or other conditions and is not a clinical diagnosis. A qualified "
+                    "healthcare professional should interpret the image together with the patient's "
+                    "symptoms and any necessary tests."
+                ))
+            else:
+                response = AIMessage(content=(
+                    "The AI could not provide a reliable preliminary analysis of the uploaded "
+                    "image. The image may be unclear or may not be a suitable chest X-ray. "
+                    "Please have a qualified healthcare professional review it."
+                ))
 
         return {
             **state,
@@ -551,7 +620,10 @@ def create_agent_graph():
         print("Selected agent: HUMAN_VALIDATION")
 
         # Append validation request to the existing output
-        validation_prompt = f"{state['output'].content}\n\n**Human Validation Required:**\n- If you're a healthcare professional: Please validate the output. Select **Yes** or **No**. If No, provide comments.\n- If you're a patient: Simply click Yes to confirm."
+        locale = state.get("locale") or DEFAULT_LOCALE
+        validation_prompt = (
+            f"{state['output'].content}\n\n" + validation_text("prompt", locale)
+        )
 
         # Create an AI message with the validation prompt
         validation_message = AIMessage(content=validation_prompt)
@@ -581,7 +653,11 @@ def create_agent_graph():
         input_text = extract_input_text(current_input)
         
         # Apply output sanitization
-        sanitized_output = guardrails.check_output(output_text, input_text)
+        sanitized_output = guardrails.check_output(
+            output_text,
+            input_text,
+            state.get("locale") or DEFAULT_LOCALE,
+        )
         # sanitized_output = output_text
         
         # For non-validation cases, add the sanitized output to messages
@@ -601,6 +677,7 @@ def create_agent_graph():
     # 2. add_node("工位名字"/节点编号/名称, 对应的函数)
     workflow.add_node("analyze_input", analyze_input)
     workflow.add_node("route_to_agent", route_to_agent)
+    workflow.add_node("CRISIS_AGENT", run_crisis_agent)
     workflow.add_node("CONVERSATION_AGENT", run_conversation_agent)
     workflow.add_node("RAG_AGENT", run_rag_agent)
     workflow.add_node("WEB_SEARCH_PROCESSOR_AGENT", run_web_search_processor_agent)
@@ -631,13 +708,18 @@ def create_agent_graph():
         "route_to_agent",
         lambda x: x["route_target"],
         {
+            "CRISIS_AGENT": "CRISIS_AGENT",
             "CONVERSATION_AGENT": "CONVERSATION_AGENT",
             "RAG_AGENT": "RAG_AGENT",
             "WEB_SEARCH_PROCESSOR_AGENT": "WEB_SEARCH_PROCESSOR_AGENT",
             "CHEST_XRAY_AGENT": "CHEST_XRAY_AGENT",
         }
     )
-    
+
+    # 危机响应直接结束，不经过 check_validation 或基于 LLM 的输出护栏，
+    # 以保证固定的行动指令、紧急程度和免责声明不会被模型改写。
+    workflow.add_edge("CRISIS_AGENT", END)
+
     # Connect agent outputs to validation check（人工验证）
     workflow.add_edge("CONVERSATION_AGENT", "check_validation")
     # workflow.add_edge("RAG_AGENT", "check_validation")
@@ -667,7 +749,7 @@ def create_agent_graph():
     return workflow.compile(checkpointer=memory)
 
 
-def init_agent_state() -> AgentState:
+def init_agent_state(locale: str = DEFAULT_LOCALE) -> AgentState:
     """Initialize the agent state with default values."""
     return {
         "messages": [],
@@ -680,7 +762,9 @@ def init_agent_state() -> AgentState:
         "retrieval_confidence": 0.0,
         "bypass_routing": False,
         "crisis_type": None,
+        "crisis_category": None,
         "insufficient_info": False,
+        "locale": locale,
         "route_target": None,
     }
 
@@ -699,13 +783,15 @@ def process_query(
     query: Union[str, Dict],
     *,
     session_id: str,
+    locale: str = DEFAULT_LOCALE,
 ) -> Dict:
     """
     Process a user query through the agent decision system.
-    
+
     Args:
         query: User input (text string or dict with text and image)
         session_id: HTTP session identifier used to isolate LangGraph checkpoint state
+        locale: Response language for all fixed text, including crisis responses
 
     Returns:
         Response from the appropriate agent
@@ -724,7 +810,7 @@ def process_query(
     # cv2.imwrite("./assets/graph.png", decoded)
 
     # 初始化本轮状态，并保留原始输入供路由和图片分析节点读取。
-    state = init_agent_state()
+    state = init_agent_state(locale)
     state["current_input"] = query
 
     # 图片请求的原始字典仍保存在 current_input 中；messages 中放入文本描述，
@@ -738,9 +824,10 @@ def process_query(
     # session_id 被转换为 thread_id，用来隔离不同 HTTP 会话的检查点状态。
     result = graph.invoke(state, build_thread_config(session_id))
 
-    # 打印到服务端控制台，调试用。
+    # 打印 AI 回复到服务端控制台（调试用）。不打印用户消息以避免日志泄露敏感输入。
     for m in result["messages"][-config.max_conversation_history:]:
-        m.pretty_print()
+        if m.type == "ai":
+            m.pretty_print()
 
     # Agent 的回复已由图节点写入 messages，并在 graph.invoke() 中保存到检查点。
     return result
