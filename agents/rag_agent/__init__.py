@@ -159,7 +159,7 @@ class MedicalRAG:
                 "processing_time": time.time() - start_time
             }
         
-    def process_query(self, query: str, chat_history: Optional[List[Dict[str, str]]] = None) -> Dict[str, Any]:
+    def process_query(self, query: str, chat_history: Optional[List[Dict[str, str]]] = None, response_language: str = "English") -> Dict[str, Any]:
         """
         Process a query with the RAG system.
         
@@ -213,7 +213,8 @@ class MedicalRAG:
                 query=query,
                 retrieved_docs=reranked_documents,
                 picture_paths=reranked_top_k_picture_paths,
-                chat_history=chat_history
+                chat_history=chat_history,
+                response_language=response_language
                 )
             
             # Add timing information
