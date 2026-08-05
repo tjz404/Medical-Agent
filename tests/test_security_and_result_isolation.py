@@ -35,7 +35,22 @@ class SecurityAndResultIsolationTest(unittest.TestCase):
         self.assertTrue(response.cookie["httponly"])
         self.assertTrue(response.cookie["secure"])
         self.assertEqual(response.cookie["samesite"], "lax")
-        self.assertEqual(APP_SOURCE.count(".set_cookie("), 1)
+
+        # Every cookie must be set through a dedicated helper, so no endpoint can
+        # write a session cookie with weaker flags.
+        setters = {
+            function.name
+            for function in ast.walk(APP_TREE)
+            if isinstance(function, ast.FunctionDef)
+            and any(
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and node.func.attr == "set_cookie"
+                for node in ast.walk(function)
+            )
+        }
+        self.assertEqual(setters, {"set_session_cookie", "set_locale_cookie"})
+        self.assertEqual(APP_SOURCE.count('key="session_id"'), 2)  # set + delete
 
     def test_all_dynamic_html_is_sanitized(self):
         self.assertIn("dompurify@", TEMPLATE_SOURCE.lower())
