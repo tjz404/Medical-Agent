@@ -1,6 +1,8 @@
 from langchain_core.output_parsers import StrOutputParser
 from langchain_core.prompts import PromptTemplate
 
+from i18n import DEFAULT_LOCALE, guardrail_text
+
 # LangChain Guardrails
 class LocalGuardrails:
     """Guardrails implementation using purely local components with LangChain."""
@@ -103,14 +105,15 @@ class LocalGuardrails:
             return {"safe": False, "reason": result.split(":", 1)[1].strip()}
         return {"safe": True, "crisis": None}
     
-    def check_output(self, output: str, user_input: str = "") -> str:
+    def check_output(self, output: str, user_input: str = "", locale: str = DEFAULT_LOCALE) -> str:
         """
         Process the model's output through safety filters.
-        
+
         Args:
             output: The raw output from the model
             user_input: The original user query (for context)
-            
+            locale: Language for the appended notices, so they match the answer
+
         Returns:
             Sanitized/modified output
         """
@@ -134,18 +137,13 @@ class LocalGuardrails:
             issue_set = {item.strip() for item in issues.split(",") if item.strip()}
 
             if issue_set & severe_issues:
-                return (
-                    f"{output_text}\n\n"
-                    "安全检查提示：该回答需要人工复核，请勿仅依据此内容做出医疗决定。"
-                )
+                return f"{output_text}\n\n" + guardrail_text("human_review", locale)
 
             return (
                 f"{output_text}\n\n"
-                "需声明：以上内容仅供健康信息参考，不能替代医生的诊断、治疗或个体化建议。\n"
-                f"安全检查提示：{issues}。如涉及具体治疗，请咨询合格的医疗专业人员。"
+                + guardrail_text("disclaimer", locale)
+                + "\n"
+                + guardrail_text("issues", locale, issues=issues)
             )
 
-        return (
-            f"{output_text}\n\n"
-            "安全检查提示：该回答需要人工复核，请勿仅依据此内容做出医疗决定。"
-        )
+        return f"{output_text}\n\n" + guardrail_text("human_review", locale)
