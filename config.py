@@ -1,10 +1,18 @@
-"""Configuration for the Multi-Agent Medical Chatbot."""
+"""Configuration for the Multi-Agent Medical Chatbot.
+
+职责分离：
+- .env: 敏感凭证（API keys, tokens）
+- config.yaml: 业务参数（超时、阈值、路由规则）
+- config.py: 运行时配置类（统一封装）
+"""
 
 import os
 import threading
 
 from dotenv import load_dotenv
 from langchain_openai import ChatOpenAI, OpenAIEmbeddings
+
+from config_loader import get_config, get_environment
 
 load_dotenv()
 
@@ -51,6 +59,11 @@ class AgentDecisoinConfig:
         """Lazily create LLM so runtime config changes take effect."""
         return create_chat_model(0.1)
 
+    @property
+    def confidence_threshold(self):
+        """路由决策置信度阈值（业务规则）"""
+        return get_config("agent_decision.confidence_threshold", 0.85)
+
 # 会话模型，温度0.7
 class ConversationConfig:
     @property
@@ -75,7 +88,7 @@ class RAGConfig:
         # Confirm this value with the proxy before rebuilding the collection.
         self.embedding_dim = int(os.getenv("embedding_dim", "4096"))
         self.distance_metric = "Cosine"
-        self.use_local = True
+        self.use_local = get_config("rag.use_local", True)  # 业务规则：本地/云端
         self.vector_local_path = "./data/qdrant_db"
         self.doc_local_path = "./data/docs_db"
         self.parsed_content_dir = "./data/parsed_docs"
@@ -88,10 +101,10 @@ class RAGConfig:
         self.vector_search_type = "similarity"
         self.huggingface_token = os.getenv("HUGGINGFACE_TOKEN")
         self.reranker_model = "cross-encoder/ms-marco-TinyBERT-L-6"
-        self.reranker_top_k = 3
+        self.reranker_top_k = get_config("rag.reranker_top_k", 3)  # 业务规则
         self.max_context_length = 8192
         self.include_sources = True
-        self.min_retrieval_confidence = 0.40
+        self.min_retrieval_confidence = get_config("rag.min_retrieval_confidence", 0.40)  # 业务规则
         self.context_limit = 20
 
     @property
@@ -146,22 +159,24 @@ class SpeechConfig:
 
 class ValidationConfig:
     def __init__(self):
+        # 从 config.yaml 读取需要验证的 agent 列表（业务规则）
+        require_list = get_config("validation.require_for_agents", ["CHEST_XRAY_AGENT"])
         self.require_validation = {
-            "CONVERSATION_AGENT": False,
-            "RAG_AGENT": False,
-            "WEB_SEARCH_AGENT": False,
-            "CHEST_XRAY_AGENT": True,
+            "CONVERSATION_AGENT": "CONVERSATION_AGENT" in require_list,
+            "RAG_AGENT": "RAG_AGENT" in require_list,
+            "WEB_SEARCH_AGENT": "WEB_SEARCH_AGENT" in require_list,
+            "CHEST_XRAY_AGENT": "CHEST_XRAY_AGENT" in require_list,
         }
-        self.validation_timeout = 300
-        self.default_action = "reject"
+        self.validation_timeout = get_config("validation.timeout_seconds", 300)  # 业务规则
+        self.default_action = get_config("validation.default_action", "reject")  # 业务规则
 
 
 class APIConfig:
     def __init__(self):
         self.host = "0.0.0.0"
         self.port = 8000
-        self.debug = True
-        self.rate_limit = 10
+        self.debug = get_config("api.debug", True)  # 业务规则：开发/生产差异
+        self.rate_limit = get_config("api.rate_limit", 10)  # 业务规则：限流值
         self.rate_limit_window_seconds = 60
         self.max_image_upload_size = 5
         self.max_audio_upload_size = 10
@@ -204,3 +219,6 @@ class Config:
         self.eleven_labs_api_key = os.getenv("ELEVEN_LABS_API_KEY")
         self.tavily_api_key = os.getenv("TAVILY_API_KEY")
         self.max_conversation_history = 20
+
+        # Log current environment
+        print(f"[Config] Loaded environment: {get_environment()}")
