@@ -1,6 +1,7 @@
 import requests
 from langchain_community.tools.tavily_search import TavilySearchResults
 
+
 class TavilySearchAgent:
     """
     Processes general documents for the RAG system with context-aware chunking.

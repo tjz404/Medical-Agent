@@ -4,7 +4,6 @@ from pathlib import Path
 
 from i18n import DEFAULT_LOCALE, SUPPORTED_LOCALES, guardrail_text
 
-
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = (ROOT / "agents" / "guardrails" / "local_guardrails.py").read_text(encoding="utf-8")
 TREE = ast.parse(SOURCE)

@@ -1,16 +1,22 @@
+import logging
 import os
 import re
-import logging
-from uuid import uuid4
 from pathlib import Path
-from typing import List, Dict, Any, Tuple, Optional
+from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import urlsplit
+from uuid import uuid4
 
-from langchain_core.documents import Document
 from langchain.storage import InMemoryStore, LocalFileStore
+from langchain_core.documents import Document
 from langchain_qdrant import FastEmbedSparse, QdrantVectorStore, RetrievalMode
 from qdrant_client import QdrantClient, models
-from qdrant_client.http.models import Distance, SparseVectorParams, VectorParams, OptimizersConfigDiff
+from qdrant_client.http.models import (
+    Distance,
+    OptimizersConfigDiff,
+    SparseVectorParams,
+    VectorParams,
+)
+
 
 class VectorStore:
     """

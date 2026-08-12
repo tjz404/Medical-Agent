@@ -1,9 +1,11 @@
+import logging
 import os
 import re
-import logging
-from typing import List, Dict, Any, Tuple, Union
+from typing import Any, Dict, List, Tuple, Union
 from urllib.parse import urlsplit
+
 from sentence_transformers import CrossEncoder
+
 
 class Reranker:
     """

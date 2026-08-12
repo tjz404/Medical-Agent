@@ -3,6 +3,7 @@ from langchain_core.prompts import PromptTemplate
 
 from i18n import DEFAULT_LOCALE, guardrail_text
 
+
 # LangChain Guardrails
 class LocalGuardrails:
     """Guardrails implementation using purely local components with LangChain."""

@@ -1,14 +1,15 @@
+import logging
 import os
 import time
-import logging
-from typing import List, Optional, Dict, Any
+from typing import Any, Dict, List, Optional
 
-from .doc_parser import MedicalDocParser
 from .content_processor import ContentProcessor
-from .vectorstore_qdrant import VectorStore
-from .reranker import Reranker
+from .doc_parser import MedicalDocParser
 from .query_expander import QueryExpander
+from .reranker import Reranker
 from .response_generator import ResponseGenerator
+from .vectorstore_qdrant import VectorStore
+
 
 class MedicalRAG:
     """

@@ -5,25 +5,25 @@ This module handles the orchestration of different agents using LangGraph.
 It dynamically routes user queries to the appropriate agent based on content and context.
 """
 
-import json
-from typing import Dict, Optional, Any, Literal, TypedDict, Union, Annotated
-from langchain_core.messages import HumanMessage, AIMessage, SystemMessage
-from langchain_core.prompts import ChatPromptTemplate
-from langchain_core.output_parsers import JsonOutputParser
-from langchain_core.runnables import RunnablePassthrough
-from langgraph.graph import MessagesState, StateGraph, END
-import os, getpass
+import time
+from typing import Annotated, Any, Dict, Literal, Optional, TypedDict, Union
+
 from dotenv import load_dotenv
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
+from langchain_core.output_parsers import JsonOutputParser
+from langchain_core.prompts import ChatPromptTemplate
+from langchain_core.runnables import RunnablePassthrough
+from langgraph.checkpoint.memory import MemorySaver
+from langgraph.graph import END, MessagesState, StateGraph
+
+from agents.crisis_response import build_crisis_response, normalize_crisis_type
+from agents.guardrails.local_guardrails import LocalGuardrails
+from agents.image_analysis_agent import ImageAnalysisAgent
 from agents.rag_agent import MedicalRAG
 from agents.web_search_processor_agent import WebSearchProcessorAgent
-from agents.image_analysis_agent import ImageAnalysisAgent
-from agents.guardrails.local_guardrails import LocalGuardrails
-from agents.crisis_response import build_crisis_response, normalize_crisis_type
-
-from langgraph.checkpoint.memory import MemorySaver
-
 from config import Config
 from i18n import DEFAULT_LOCALE, language_name, validation_text
+from monitoring import record_agent_call
 
 load_dotenv()
 
@@ -799,35 +799,48 @@ def process_query(
     LangGraph 的 Checkpointer 会根据 session_id 对应的 thread_id 自动恢复并保存
     对话状态，因此这里不再接收 conversation_history 参数。
     """
-    # 创建并编译 Agent 工作流。
-    graph = create_agent_graph()
+    start_time = time.time()
+    success = True
+    agent_name = "UNKNOWN"
 
-    # 调试时可取消下面代码的注释，将工作流保存为 assets/graph.png。
-    # import cv2
-    # import numpy as np
-    # image_bytes = graph.get_graph().draw_mermaid_png()
-    # decoded = cv2.imdecode(np.frombuffer(image_bytes, np.uint8), -1)
-    # cv2.imwrite("./assets/graph.png", decoded)
+    try:
+        # 创建并编译 Agent 工作流。
+        graph = create_agent_graph()
 
-    # 初始化本轮状态，并保留原始输入供路由和图片分析节点读取。
-    state = init_agent_state(locale)
-    state["current_input"] = query
+        # 调试时可取消下面代码的注释，将工作流保存为 assets/graph.png。
+        # import cv2
+        # import numpy as np
+        # image_bytes = graph.get_graph().draw_mermaid_png()
+        # decoded = cv2.imdecode(np.frombuffer(image_bytes, np.uint8), -1)
+        # cv2.imwrite("./assets/graph.png", decoded)
 
-    # 图片请求的原始字典仍保存在 current_input 中；messages 中放入文本描述，
-    # 避免把包含图片路径的字典直接传给只接受文本的消息和 Agent。
-    if isinstance(query, dict):
-        query = query.get("text", "") + ", user uploaded an image for diagnosis."
+        # 初始化本轮状态，并保留原始输入供路由和图片分析节点读取。
+        state = init_agent_state(locale)
+        state["current_input"] = query
 
-    # MessagesState 会把这条新消息与 Checkpointer 恢复出的历史消息合并。
-    state["messages"] = [HumanMessage(content=query)]
+        # 图片请求的原始字典仍保存在 current_input 中；messages 中放入文本描述，
+        # 避免把包含图片路径的字典直接传给只接受文本的消息和 Agent。
+        if isinstance(query, dict):
+            query = query.get("text", "") + ", user uploaded an image for diagnosis."
 
-    # session_id 被转换为 thread_id，用来隔离不同 HTTP 会话的检查点状态。
-    result = graph.invoke(state, build_thread_config(session_id))
+        # MessagesState 会把这条新消息与 Checkpointer 恢复出的历史消息合并。
+        state["messages"] = [HumanMessage(content=query)]
 
-    # 打印 AI 回复到服务端控制台（调试用）。不打印用户消息以避免日志泄露敏感输入。
-    for m in result["messages"][-config.max_conversation_history:]:
-        if m.type == "ai":
-            m.pretty_print()
+        # session_id 被转换为 thread_id，用来隔离不同 HTTP 会话的检查点状态。
+        result = graph.invoke(state, build_thread_config(session_id))
 
-    # Agent 的回复已由图节点写入 messages，并在 graph.invoke() 中保存到检查点。
-    return result
+        # 打印 AI 回复到服务端控制台（调试用）。不打印用户消息以避免日志泄露敏感输入。
+        for m in result["messages"][-config.max_conversation_history:]:
+            if m.type == "ai":
+                m.pretty_print()
+
+        agent_name = result.get("agent_name", "UNKNOWN")
+
+        # Agent 的回复已由图节点写入 messages，并在 graph.invoke() 中保存到检查点。
+        return result
+    except Exception:
+        success = False
+        raise
+    finally:
+        duration_ms = (time.time() - start_time) * 1000
+        record_agent_call(agent_name, duration_ms, success)
