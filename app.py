@@ -1,26 +1,34 @@
-import os
-import uuid
-from typing import Dict, Union, Optional, List
 import glob
+import logging
+import os
 import threading
 import time
-import logging
+import uuid
+from typing import Dict, List, Optional, Union
 
-from fastapi import FastAPI, UploadFile, File, Form, HTTPException, Request, Response, Cookie
-from fastapi.responses import JSONResponse, FileResponse, HTMLResponse
+import httpx
+import uvicorn
+from elevenlabs.client import ElevenLabs
+from fastapi import (
+    Cookie,
+    FastAPI,
+    File,
+    Form,
+    HTTPException,
+    Request,
+    Response,
+    UploadFile,
+)
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
-from starlette.background import BackgroundTask
-
-import uvicorn
-import httpx
-from werkzeug.utils import secure_filename
 from pydub import AudioSegment
-from elevenlabs.client import ElevenLabs
+from starlette.background import BackgroundTask
+from werkzeug.utils import secure_filename
 
-from config import Config
 from agents.agent_decision import process_query
+from config import Config
 from i18n import (
     LOCALE_COOKIE,
     SUPPORTED_LOCALES,
@@ -28,6 +36,7 @@ from i18n import (
     resolve_locale,
     validation_text,
 )
+from monitoring import get_metrics, get_recent_calls
 
 logging.basicConfig(format='%(asctime)s - %(levelname)s - %(message)s')
 
@@ -367,6 +376,27 @@ def health_check():
     api_key = os.getenv("openai_api_key", "").strip()
     model_configured = bool(api_key and api_key != "replace-with-your-proxy-key")
     return {"status": "healthy", "model_configured": model_configured}
+
+@app.get("/metrics")
+def metrics_endpoint():
+    """Get agent performance metrics."""
+    metrics = get_metrics()
+    recent = get_recent_calls(limit=10)
+
+    # Calculate overall stats
+    total_calls = sum(m["call_count"] for m in metrics.values())
+    total_failures = sum(m["failure_count"] for m in metrics.values())
+    overall_failure_rate = total_failures / total_calls if total_calls > 0 else 0
+
+    return {
+        "summary": {
+            "total_calls": total_calls,
+            "total_failures": total_failures,
+            "overall_failure_rate": round(overall_failure_rate, 4),
+        },
+        "by_agent": metrics,
+        "recent_calls": recent,
+    }
 
 @app.post("/chat")
 def chat(
@@ -765,8 +795,9 @@ def reset_settings(settings_password: Optional[str] = None):
 @app.get("/api/models")
 def list_models(base_url: Optional[str] = None, api_key: Optional[str] = None, settings_password: Optional[str] = None):
     """Fetch available models from the OpenAI-compatible API."""
-    from config import get_runtime_config
     import requests
+
+    from config import get_runtime_config
 
     required_password = os.getenv("SETTINGS_PASSWORD")
     if required_password and settings_password != required_password:
