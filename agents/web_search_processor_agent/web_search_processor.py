@@ -65,10 +65,11 @@ class WebSearchProcessor:
         # Construct prompt to LLM for processing the results
         llm_prompt = (
             "You are an AI assistant specialized in medical information. Below are web search results "
-            "retrieved for a user query. Summarize and generate a helpful, concise response. "
-            "Use reliable sources only and ensure medical accuracy.\n\n"
+            "retrieved for a user query. Summarize and generate a helpful, concise response directly answering the user's question. "
+            "Use reliable sources only and ensure medical accuracy. "
+            "Do not repeat or rephrase the user's question in your response.\n\n"
             f"Reply in this language: {response_language}\n\n"
-            f"Query: {query}\n\nWeb Search Results:\n{web_results}\n\nResponse:"
+            f"User's question: {query}\n\nWeb Search Results:\n{web_results}\n\nResponse:"
         )
         
         # Invoke the LLM to process the results
