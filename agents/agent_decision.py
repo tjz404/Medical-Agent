@@ -5,6 +5,7 @@ This module handles the orchestration of different agents using LangGraph.
 It dynamically routes user queries to the appropriate agent based on content and context.
 """
 
+import logging
 import time
 from typing import Annotated, Any, Dict, Literal, Optional, TypedDict, Union
 
@@ -26,6 +27,8 @@ from i18n import DEFAULT_LOCALE, language_name, validation_text
 from monitoring import record_agent_call
 
 load_dotenv()
+
+logger = logging.getLogger(__name__)
 
 # Load configuration
 config = Config()
@@ -144,7 +147,7 @@ class AgentDecision(TypedDict):
 def create_agent_graph():
     """Create and configure the LangGraph for agent orchestration.
     1. 初始化 guardrails
-    2. 初始化“路由决策链”
+    2. 初始化"路由决策链"
     3. 注册各个图节点
     4. 注册节点之间的边并 compile
 
@@ -153,7 +156,7 @@ def create_agent_graph():
     # Initialize guardrails with the same LLM used elsewhere
     guardrails = LocalGuardrails(config.rag.llm)
 
-    # 2. 初始化“路由决策链”
+    # 2. 初始化"路由决策链"
     # LLM
     decision_model = config.agent_decision.llm
     
@@ -168,7 +171,7 @@ def create_agent_graph():
     
     # Create the decision chain
     decision_chain = decision_prompt | decision_model | json_parser
-    # 这里只是定义了“路由决策链”，真正执行在 route_to_agent() 中
+    # 这里只是定义了"路由决策链"，真正执行在 route_to_agent() 中
 
 
     # Define graph state transformations
@@ -188,7 +191,7 @@ def create_agent_graph():
             if not safety_result["safe"]:
                 # If input is blocked, return early with guardrail message
                 message = AIMessage(content=f"I cannot process this request. Reason: {safety_result['reason']}")
-                print("Selected agent: INPUT GUARDRAILS, Message: ", message)
+                logger.info("Selected agent: INPUT_GUARDRAILS")
                 return {
                     **state,
                     "messages": message,
@@ -200,10 +203,10 @@ def create_agent_graph():
                 }
 
             # 危机判定后立即结束分析：这一步必须早于图片分析，
-            # 因此”危机文字 + 图片”不会再调用图像模型。
+            # 因此"危机文字 + 图片"不会再调用图像模型。
             crisis_type = safety_result.get("crisis")
             if crisis_type:
-                print(f"Selected agent: CRISIS_AGENT (early detection), raw label: '{crisis_type}', crisis_category: {crisis_type}, locale: {state.get('locale') or DEFAULT_LOCALE}")
+                logger.info(f"Selected agent: CRISIS_AGENT (early detection), raw label: '{crisis_type}', locale: {state.get('locale') or DEFAULT_LOCALE}")
                 return {
                     **state,
                     "has_image": False,
@@ -218,7 +221,7 @@ def create_agent_graph():
             image_path = current_input.get("image", None)
             image_type_response = AgentConfig.image_analyzer.analyze_image(image_path)
             image_type = image_type_response['image_type']
-            print("ANALYZED IMAGE TYPE: ", image_type)
+            logger.info(f"ANALYZED IMAGE TYPE: {image_type}")
         
         return {
             **state,
@@ -282,7 +285,7 @@ def create_agent_graph():
         decision = decision_chain.invoke({"input": decision_input})
 
         # Decided agent
-        print(f"Decision: {decision['agent']}")
+        logger.info(f"Decision: {decision['agent']}, confidence: {decision['confidence']}")
         
         route_target = decision["agent"]
         if (decision["confidence"] < AgentConfig.CONFIDENCE_THRESHOLD or
@@ -301,7 +304,7 @@ def create_agent_graph():
         locale = state.get("locale") or DEFAULT_LOCALE
 
         # 只记录标准化后的枚举值，不写入用户原文，避免危机内容进入日志。
-        print(
+        logger.info(
             f"Selected agent: CRISIS_AGENT, raw label: {state.get('crisis_type')!r}, "
             f"crisis_category: {crisis_category}, locale: {locale}"
         )
@@ -326,7 +329,7 @@ def create_agent_graph():
     def run_conversation_agent(state: AgentState) -> AgentState:
         """Handle general conversation."""
 
-        print("Selected agent: CONVERSATION_AGENT")
+        logger.info("Selected agent: CONVERSATION_AGENT")
 
         messages = state["messages"]
         current_input = state["current_input"]
@@ -422,7 +425,7 @@ def create_agent_graph():
         """
         # Initialize the RAG agent，整理信息，只保留最近的context_limit条消息
 
-        print("Selected agent: RAG_AGENT")
+        logger.info("Selected agent: RAG_AGENT")
 
         rag_agent = MedicalRAG(config)
         
@@ -444,8 +447,8 @@ def create_agent_graph():
         response = rag_agent.process_query(query, chat_history=recent_context, response_language=response_language)
         retrieval_confidence = response.get("confidence", 0.0)  # Default to 0.0 if not provided
 
-        print(f"Retrieval Confidence: {retrieval_confidence}")
-        print(f"Sources: {len(response['sources'])}")
+        logger.info(f"Retrieval Confidence: {retrieval_confidence}")
+        logger.info(f"Sources: {len(response['sources'])}")
 
         # Check if response indicates insufficient information
         insufficient_info = False
@@ -458,33 +461,37 @@ def create_agent_graph():
         else:
             # If it's already a string
             response_text = response_content
-            
-        print(f"Response text type: {type(response_text)}")
-        print(f"Response text preview: {response_text[:100]}...")
+
+        logger.debug(f"Response text type: {type(response_text)}")
+        logger.debug(f"Response text preview: {response_text[:100]}...")
         
         if isinstance(response_text, str) and (
-            "I don't have enough information to answer this question based on the provided context" in response_text or 
-            "I don't have enough information" in response_text or 
+            "I don't have enough information to answer this question based on the provided context" in response_text or
+            "I don't have enough information" in response_text or
             "don't have enough information" in response_text.lower() or
             "not enough information" in response_text.lower() or
             "insufficient information" in response_text.lower() or
             "cannot answer" in response_text.lower() or
-            "unable to answer" in response_text.lower()
+            "unable to answer" in response_text.lower() or
+            "没有足够的信息" in response_text or
+            "没有足够信息" in response_text or
+            "信息不足" in response_text or
+            "无法回答" in response_text or
+            "不能回答" in response_text
             ):
-            
-            print("RAG response indicates insufficient information")
-            print(f"Response text that triggered insufficient_info: {response_text[:100]}...")
+
+            logger.info("RAG response indicates insufficient information")
             insufficient_info = True
 
-        print(f"Insufficient info flag set to: {insufficient_info}")
+        logger.debug(f"Insufficient info flag set to: {insufficient_info}")
 
-        # Store RAG output ONLY if confidence is high
-        if retrieval_confidence >= config.rag.min_retrieval_confidence:
-            # response_output = response["response"]
+        # Store RAG output ONLY if confidence is high AND info is sufficient
+        if (retrieval_confidence >= config.rag.min_retrieval_confidence and
+            not insufficient_info):
             response_output = AIMessage(content=response_text)
         else:
             response_output = AIMessage(content="")
-        
+
         return {
             **state,
             "output": response_output,
@@ -498,8 +505,7 @@ def create_agent_graph():
     def run_web_search_processor_agent(state: AgentState) -> AgentState:
         """Handles web search results, processes them with LLM, and generates a refined response."""
 
-        print("Selected agent: WEB_SEARCH_PROCESSOR_AGENT")
-        print("[WEB_SEARCH_PROCESSOR_AGENT] Processing Web Search Results...")
+        logger.info("Selected agent: WEB_SEARCH_PROCESSOR_AGENT")
 
         messages = state["messages"]
         web_search_context_limit = config.web_search.context_limit
@@ -521,7 +527,7 @@ def create_agent_graph():
 
         # print("######### DEBUG WEB SEARCH:", processed_response)
         
-        if state['agent_name'] != None:
+        if state['agent_name'] is not None:
             involved_agents = f"{state['agent_name']}, WEB_SEARCH_PROCESSOR_AGENT"
         else:
             involved_agents = "WEB_SEARCH_PROCESSOR_AGENT"
@@ -538,13 +544,13 @@ def create_agent_graph():
     def confidence_based_routing(state: AgentState) -> dict[str, str]:
         """Route based on RAG confidence score and response content."""
         # Debug prints
-        print(f"Routing check - Retrieval confidence: {state.get('retrieval_confidence', 0.0)}")
-        print(f"Routing check - Insufficient info flag: {state.get('insufficient_info', False)}")
-        
+        logger.debug(f"Routing check - Retrieval confidence: {state.get('retrieval_confidence', 0.0)}")
+        logger.debug(f"Routing check - Insufficient info flag: {state.get('insufficient_info', False)}")
+
         # Redirect if confidence is low or if response indicates insufficient info
-        if (state.get("retrieval_confidence", 0.0) < config.rag.min_retrieval_confidence or 
+        if (state.get("retrieval_confidence", 0.0) < config.rag.min_retrieval_confidence or
             state.get("insufficient_info", False)):
-            print("Re-routed to Web Search Agent due to low confidence or insufficient information...")
+            logger.info("Re-routed to Web Search Agent due to low confidence or insufficient information...")
             return "WEB_SEARCH_PROCESSOR_AGENT"  # Correct format
         return "check_validation"  # No transition needed if confidence is high and info is sufficient
     
@@ -555,7 +561,7 @@ def create_agent_graph():
         image_path = current_input.get("image", None)
         locale = state.get("locale") or DEFAULT_LOCALE
 
-        print("Selected agent: CHEST_XRAY_AGENT")
+        logger.info("Selected agent: CHEST_XRAY_AGENT")
 
         # classify chest x-ray into covid or normal
         predicted_class = AgentConfig.image_analyzer.classify_chest_xray(image_path)
@@ -617,7 +623,7 @@ def create_agent_graph():
     
     def perform_human_validation(state: AgentState) -> AgentState:
         """Handle human doctor validation process."""
-        print("Selected agent: HUMAN_VALIDATION")
+        logger.info("Selected agent: HUMAN_VALIDATION")
 
         # Append validation request to the existing output
         locale = state.get("locale") or DEFAULT_LOCALE
@@ -691,15 +697,15 @@ def create_agent_graph():
     # 从analyze_input输入护栏 + 图片识别开始，根据条件判断是否绕过guardrails
     workflow.set_entry_point("analyze_input")
 
-    # 在流水线上建一个“带有条件判断的分叉路口”
+    # 在流水线上建一个"带有条件判断的分叉路口"
     # workflow.add_conditional_edges(起点工位, 裁判函数, 路线映射表)
     workflow.add_conditional_edges(
         "analyze_input",    # 执行后根据条件判断
-        check_if_bypassing, # 该“裁判”函数return一个字符串
+        check_if_bypassing, # 该"裁判"函数return一个字符串
         {
             "apply_guardrails": "apply_guardrails",
             "route_to_agent": "route_to_agent"
-        }                   # 路线映射表：根据“裁判”函数return的字符串
+        }                   # 路线映射表：根据"裁判"函数return的字符串
     )                       # 选择不同的路线（下一个工位）
     
     # Connect decision router to agents
@@ -817,6 +823,9 @@ async def process_query_streaming(
 
         # Use astream_events to capture LLM token streaming
         current_agent = "UNKNOWN"
+        # Only stream tokens from final response agents, not from routing/guardrails
+        # RAG_AGENT excluded: need to check insufficient_info before displaying
+        streamable_agents = {"CONVERSATION_AGENT", "WEB_SEARCH_PROCESSOR_AGENT"}
 
         async for event in graph.astream_events(state, config_dict, version='v2'):
             kind = event.get("event")
@@ -834,17 +843,18 @@ async def process_query_streaming(
                         "message": f"Processing with {node_name}"
                     }
 
-            # LLM token streaming - the key for typewriter effect!
+            # LLM token streaming - only stream from final response agents
             elif kind == "on_chat_model_stream":
-                chunk = event.get("data", {}).get("chunk")
-                if chunk and hasattr(chunk, 'content'):
-                    token_content = chunk.content
-                    if token_content:
-                        yield {
-                            "type": "token",
-                            "content": token_content,
-                            "agent": current_agent
-                        }
+                if current_agent in streamable_agents:
+                    chunk = event.get("data", {}).get("chunk")
+                    if chunk and hasattr(chunk, 'content'):
+                        token_content = chunk.content
+                        if token_content:
+                            yield {
+                                "type": "token",
+                                "content": token_content,
+                                "agent": current_agent
+                            }
 
             # Node end - extract agent name from output
             elif kind == "on_chain_end":
