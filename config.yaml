@@ -34,7 +34,7 @@ environments:
       rate_limit: 100             # 开发环境宽松限制
       debug: true
     rag:
-      use_local: true             # 开发用本地 Qdrant
+      use_local: false            # 使用 Docker Qdrant（降低内存占用）
     logging:
       level: "DEBUG"
       enable_metrics: true

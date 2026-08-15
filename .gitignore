@@ -189,6 +189,7 @@ data/*.azure-backup/
 data/qdrant_db/
 data/docs_db/
 data/fastembed_cache/
+data/qdrant_storage/
 
 # Ignore local documentation and improvement files
 方案.md
@@ -196,6 +197,8 @@ IMPROVEMENTS.md
 IMPLEMENTATION_SUMMARY.md
 CONFIG_DESIGN.md
 QUICKSTART.md
+DOCKER_QDRANT_MIGRATION.md
+scripts/
 
 # Backup files and utility scripts
 *.backup

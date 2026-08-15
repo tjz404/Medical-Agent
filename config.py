@@ -88,13 +88,13 @@ class RAGConfig:
         # Confirm this value with the proxy before rebuilding the collection.
         self.embedding_dim = int(os.getenv("embedding_dim", "4096"))
         self.distance_metric = "Cosine"
-        self.use_local = get_config("rag.use_local", True)  # 业务规则：本地/云端
-        self.vector_local_path = "./data/qdrant_db"
+        self.use_local = get_config("rag.use_local", False)  # 使用 Docker Qdrant（降低内存占用）
+        self.vector_local_path = "./data/qdrant_storage"
         self.doc_local_path = "./data/docs_db"
         self.parsed_content_dir = "./data/parsed_docs"
-        self.url = os.getenv("QDRANT_URL")
+        self.url = os.getenv("QDRANT_URL", "http://localhost:6333")  # Docker Qdrant 地址
         self.api_key = os.getenv("QDRANT_API_KEY")
-        self.collection_name = "medical_assistance_rag"
+        self.collection_name = "medical_assistance_rag_v3"  # 使用 v3 知识库（146K，text-embedding-v4）
         self.chunk_size = 512
         self.chunk_overlap = 50
         self.top_k = 5
