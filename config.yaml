@@ -1,0 +1,60 @@
+# Multi-Agent Medical Assistant - Business Configuration
+#
+# ==========================================
+# 配置职责说明
+# ==========================================
+# .env 存储：API keys, tokens, 密码（敏感凭证）
+# config.yaml 存储：业务规则（超时、阈值、限流、开关）
+#
+# 判断标准：问自己"这个值提交到 git 安全吗？"
+#   - 安全 → config.yaml
+#   - 不安全 → .env
+# ==========================================
+
+# Agent Decision & Routing（路由规则）
+agent_decision:
+  confidence_threshold: 0.85  # 路由决策置信度阈值
+
+# RAG Agent（检索规则）
+rag:
+  min_retrieval_confidence: 0.40  # 低于此值转 Web Search
+  reranker_top_k: 3               # 重排序后保留的文档数
+
+# Validation（人工验证规则）
+validation:
+  timeout_seconds: 300            # 人工验证超时时间
+  default_action: "reject"        # 超时后默认动作
+  require_for_agents:             # 需要人工验证的 Agent
+    - "CHEST_XRAY_AGENT"
+
+# 环境差异化配置（开发/生产的业务规则差异）
+environments:
+  dev:
+    api:
+      rate_limit: 100             # 开发环境宽松限制
+      debug: true
+    rag:
+      use_local: false            # 使用 Docker Qdrant（降低内存占用）
+    logging:
+      level: "DEBUG"
+      enable_metrics: true
+
+  staging:
+    api:
+      rate_limit: 30
+      debug: false
+    rag:
+      use_local: false            # staging 用云端 Qdrant
+    logging:
+      level: "INFO"
+      enable_metrics: true
+
+  prod:
+    api:
+      rate_limit: 10              # 生产环境严格限制
+      debug: false
+    rag:
+      use_local: false            # 生产用云端 Qdrant
+    logging:
+      level: "WARNING"
+      enable_metrics: true

@@ -1,16 +1,22 @@
+import logging
 import os
 import re
-import logging
-from uuid import uuid4
 from pathlib import Path
-from typing import List, Dict, Any, Tuple, Optional
+from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import urlsplit
+from uuid import uuid4
 
-from langchain_core.documents import Document
 from langchain.storage import InMemoryStore, LocalFileStore
+from langchain_core.documents import Document
 from langchain_qdrant import FastEmbedSparse, QdrantVectorStore, RetrievalMode
 from qdrant_client import QdrantClient, models
-from qdrant_client.http.models import Distance, SparseVectorParams, VectorParams, OptimizersConfigDiff
+from qdrant_client.http.models import (
+    Distance,
+    OptimizersConfigDiff,
+    SparseVectorParams,
+    VectorParams,
+)
+
 
 class VectorStore:
     """
@@ -27,10 +33,15 @@ class VectorStore:
         self.vectorstore_local_path = config.rag.vector_local_path
         self.docstore_local_path = config.rag.doc_local_path
         self.fastembed_cache_path = os.getenv("FASTEMBED_CACHE_PATH", "./data/fastembed_cache")
+        self.use_local = config.rag.use_local
 
-        # Use the singleton client instead of creating a new one
-        # self.client = QdrantClientManager.get_client(config)
-        self.client = QdrantClient(path=self.vectorstore_local_path)
+        if self.use_local:
+            self.client = QdrantClient(path=self.vectorstore_local_path)
+        else:
+            self.client = QdrantClient(
+                url=config.rag.url,
+                api_key=config.rag.api_key,
+            )
 
     def _does_collection_exist(self) -> bool:
         """Check if the collection already exists in Qdrant."""
@@ -60,7 +71,7 @@ class VectorStore:
     def load_vectorstore(self) -> Tuple[QdrantVectorStore, LocalFileStore]:
         """
         Load existing vectorstore and docstore for retrieval operations without ingesting new documents.
-        
+
         Returns:
             Tuple containing (vectorstore, docstore)
         """
@@ -68,22 +79,15 @@ class VectorStore:
         if not self._does_collection_exist():
             self.logger.error(f"Collection {self.collection_name} does not exist. Please ingest documents first.")
             raise ValueError(f"Collection {self.collection_name} does not exist")
-            
-        # Setup sparse embeddings
-        sparse_embeddings = FastEmbedSparse(
-            model_name="Qdrant/bm25",
-            cache_dir=self.fastembed_cache_path,
-        )
-        
-        # Initialize vector store
+
+        # ponytail: 旧知识库无稀疏向量，用纯 dense 检索。需要 hybrid 时重建知识库
+        # Initialize vector store (dense-only for legacy collections)
         qdrant_vectorstore = QdrantVectorStore(
             client=self.client,
             collection_name=self.collection_name,
             embedding=self.embedding_model,
-            sparse_embedding=sparse_embeddings,
-            retrieval_mode=RetrievalMode.HYBRID,
+            retrieval_mode=RetrievalMode.DENSE,
             vector_name="dense",
-            sparse_vector_name="sparse",
         )
         
         # Document storage
@@ -189,21 +193,36 @@ class VectorStore:
         
         for chunk, score in results:
             # Get full document from doc store as bytes and decode to string
-            doc_content_bytes = docstore.mget([chunk.metadata['doc_id']])[0]
-            doc_content = doc_content_bytes.decode('utf-8')
-            
+            # Support both old (_id) and new (doc_id) metadata formats
+            doc_id = chunk.metadata.get('doc_id') or chunk.metadata.get('_id')
+            if not doc_id:
+                self.logger.warning(f"No doc_id or _id in metadata: {chunk.metadata}")
+                doc_content = chunk.page_content
+            else:
+                doc_content_bytes = docstore.mget([doc_id])[0]
+                if doc_content_bytes is None:
+                    self.logger.warning(f"doc_id {doc_id} not found in docstore, using chunk content")
+                    doc_content = chunk.page_content
+                else:
+                    doc_content = doc_content_bytes.decode('utf-8')
+
             # Add metadata to the document
             # formatted_doc = f"{doc_content}\nFollowing are the 'filename' and 'path as uri' of the source document for the current chunk: {chunk.metadata['source']}, {chunk.metadata['source_path']}"
             formatted_doc = doc_content
-            
+
             # Create document dict in the format expected by reranker
-            source_path = chunk.metadata['source_path']
-            source_path = "/" + urlsplit(source_path).path.lstrip("./")
+            # Support both old and new metadata formats for source_path
+            source_path = chunk.metadata.get('source_path', '')
+            if source_path:
+                source_path = "/" + urlsplit(source_path).path.lstrip("./")
+            else:
+                source_path = ""
+
             doc_dict = {
-                "id": chunk.metadata['doc_id'],
+                "id": doc_id,
                 "content": formatted_doc,
                 "score": score,  # Use the actual similarity score
-                "source": chunk.metadata['source'],
+                "source": chunk.metadata.get('source', 'unknown'),
                 "source_path": source_path,
             }
             retrieved_docs.append(doc_dict)

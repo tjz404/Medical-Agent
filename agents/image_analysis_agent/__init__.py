@@ -1,5 +1,6 @@
-from .image_classifier import ImageClassifier
 from .chest_xray_agent.covid_chest_xray_inference import ChestXRayClassification
+from .image_classifier import ImageClassifier
+
 # from .brain_tumor_agent.brain_tumor_inference import BrainTumorAgent
 
 class ImageAnalysisAgent:

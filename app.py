@@ -1,26 +1,35 @@
-import os
-import uuid
-from typing import Dict, Union, Optional, List
 import glob
+import json
+import logging
+import os
 import threading
 import time
-import logging
+import uuid
+from typing import Dict, List, Optional, Union
 
-from fastapi import FastAPI, UploadFile, File, Form, HTTPException, Request, Response, Cookie
-from fastapi.responses import JSONResponse, FileResponse, HTMLResponse
+import httpx
+import uvicorn
+from elevenlabs.client import ElevenLabs
+from fastapi import (
+    Cookie,
+    FastAPI,
+    File,
+    Form,
+    HTTPException,
+    Request,
+    Response,
+    UploadFile,
+)
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
-from starlette.background import BackgroundTask
-
-import uvicorn
-import httpx
-from werkzeug.utils import secure_filename
 from pydub import AudioSegment
-from elevenlabs.client import ElevenLabs
+from starlette.background import BackgroundTask
+from werkzeug.utils import secure_filename
 
+from agents.agent_decision import process_query, process_query_streaming
 from config import Config
-from agents.agent_decision import process_query
 from i18n import (
     LOCALE_COOKIE,
     SUPPORTED_LOCALES,
@@ -28,6 +37,7 @@ from i18n import (
     resolve_locale,
     validation_text,
 )
+from monitoring import get_metrics, get_recent_calls
 
 logging.basicConfig(format='%(asctime)s - %(levelname)s - %(message)s')
 
@@ -368,6 +378,27 @@ def health_check():
     model_configured = bool(api_key and api_key != "replace-with-your-proxy-key")
     return {"status": "healthy", "model_configured": model_configured}
 
+@app.get("/metrics")
+def metrics_endpoint():
+    """Get agent performance metrics."""
+    metrics = get_metrics()
+    recent = get_recent_calls(limit=10)
+
+    # Calculate overall stats
+    total_calls = sum(m["call_count"] for m in metrics.values())
+    total_failures = sum(m["failure_count"] for m in metrics.values())
+    overall_failure_rate = total_failures / total_calls if total_calls > 0 else 0
+
+    return {
+        "summary": {
+            "total_calls": total_calls,
+            "total_failures": total_failures,
+            "overall_failure_rate": round(overall_failure_rate, 4),
+        },
+        "by_agent": metrics,
+        "recent_calls": recent,
+    }
+
 @app.post("/chat")
 def chat(
     request: QueryRequest,
@@ -418,6 +449,50 @@ def chat(
         raise
     except Exception as e:
         raise_model_error(e)
+
+@app.get("/chat-stream")
+async def chat_stream(
+    query: str,
+    session_id: Optional[str] = Cookie(None),
+    locale: Optional[str] = Cookie(None),
+    http_request: Request = None,
+):
+    """SSE endpoint for streaming chat responses."""
+    if len(query) > config.api.max_speech_text_length:
+        raise HTTPException(status_code=413, detail="Query is too long.")
+
+    if not session_id:
+        session_id = str(uuid.uuid4())
+
+    resolved_locale = request_locale(http_request, locale)
+
+    async def event_stream():
+        try:
+            ensure_model_credentials()
+
+            async for event in process_query_streaming(
+                query,
+                session_id=session_id,
+                locale=resolved_locale,
+            ):
+                # 每想出一个token，就会生成一个 event，加上yield（一道一道端），就会实时返回
+                # json.dumps(event) 把 Python 里的字典格式，翻译成全世界网络通用的 JSON 文本格式。
+                yield f"data: {json.dumps(event)}\n\n"
+
+            yield f"data: {json.dumps({'type': 'done'})}\n\n"
+
+        except Exception as e:
+            yield f"data: {json.dumps({'type': 'error', 'message': str(e)})}\n\n"
+
+    return StreamingResponse(
+        event_stream(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        }
+    )
 
 @app.post("/upload")
 async def upload_image(
@@ -765,8 +840,9 @@ def reset_settings(settings_password: Optional[str] = None):
 @app.get("/api/models")
 def list_models(base_url: Optional[str] = None, api_key: Optional[str] = None, settings_password: Optional[str] = None):
     """Fetch available models from the OpenAI-compatible API."""
-    from config import get_runtime_config
     import requests
+
+    from config import get_runtime_config
 
     required_password = os.getenv("SETTINGS_PASSWORD")
     if required_password and settings_password != required_password:
@@ -801,4 +877,4 @@ def list_models(base_url: Optional[str] = None, api_key: Optional[str] = None, s
         raise HTTPException(status_code=502, detail=f"Failed to fetch models: {str(e)}")
 
 if __name__ == "__main__":
-    uvicorn.run(app, host=config.api.host, port=config.api.port)
+    uvicorn.run(app, host=config.api.host, port=config.api.port, reload=True)

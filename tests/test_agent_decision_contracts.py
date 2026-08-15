@@ -4,7 +4,6 @@ import unittest
 from pathlib import Path
 from typing import Optional
 
-
 ROOT = Path(__file__).resolve().parents[1]
 AGENT_SOURCE = (ROOT / "agents" / "agent_decision.py").read_text(encoding="utf-8")
 AGENT_TREE = ast.parse(AGENT_SOURCE)

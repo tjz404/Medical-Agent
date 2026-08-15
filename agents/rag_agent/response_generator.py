@@ -1,5 +1,6 @@
 import logging
-from typing import List, Dict, Any, Optional, Union
+from typing import Any, Dict, List, Optional, Union
+
 
 class ResponseGenerator:
     """
