@@ -1,4 +1,5 @@
 import glob
+import json
 import logging
 import os
 import threading
@@ -19,7 +20,7 @@ from fastapi import (
     Response,
     UploadFile,
 )
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
@@ -27,7 +28,7 @@ from pydub import AudioSegment
 from starlette.background import BackgroundTask
 from werkzeug.utils import secure_filename
 
-from agents.agent_decision import process_query
+from agents.agent_decision import process_query, process_query_streaming
 from config import Config
 from i18n import (
     LOCALE_COOKIE,
@@ -449,6 +450,50 @@ def chat(
     except Exception as e:
         raise_model_error(e)
 
+@app.get("/chat-stream")
+async def chat_stream(
+    query: str,
+    session_id: Optional[str] = Cookie(None),
+    locale: Optional[str] = Cookie(None),
+    http_request: Request = None,
+):
+    """SSE endpoint for streaming chat responses."""
+    if len(query) > config.api.max_speech_text_length:
+        raise HTTPException(status_code=413, detail="Query is too long.")
+
+    if not session_id:
+        session_id = str(uuid.uuid4())
+
+    resolved_locale = request_locale(http_request, locale)
+
+    async def event_stream():
+        try:
+            ensure_model_credentials()
+
+            async for event in process_query_streaming(
+                query,
+                session_id=session_id,
+                locale=resolved_locale,
+            ):
+                # 每想出一个token，就会生成一个 event，加上yield（一道一道端），就会实时返回
+                # json.dumps(event) 把 Python 里的字典格式，翻译成全世界网络通用的 JSON 文本格式。
+                yield f"data: {json.dumps(event)}\n\n"
+
+            yield f"data: {json.dumps({'type': 'done'})}\n\n"
+
+        except Exception as e:
+            yield f"data: {json.dumps({'type': 'error', 'message': str(e)})}\n\n"
+
+    return StreamingResponse(
+        event_stream(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        }
+    )
+
 @app.post("/upload")
 async def upload_image(
     http_request: Request,
@@ -832,4 +877,4 @@ def list_models(base_url: Optional[str] = None, api_key: Optional[str] = None, s
         raise HTTPException(status_code=502, detail=f"Failed to fetch models: {str(e)}")
 
 if __name__ == "__main__":
-    uvicorn.run(app, host=config.api.host, port=config.api.port)
+    uvicorn.run(app, host=config.api.host, port=config.api.port, reload=True)

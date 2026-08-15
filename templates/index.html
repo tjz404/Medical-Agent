@@ -211,6 +211,29 @@
         .message tr:hover {
             background-color: #f0f0f0;
         }
+
+        /* Agent status indicator for SSE streaming */
+        .agent-status {
+            display: flex;
+            align-items: center;
+            margin-bottom: 8px;
+            animation: fadeIn 0.3s ease-in;
+        }
+
+        .agent-status .agent-tag {
+            font-size: 0.85em;
+            margin-right: 8px;
+        }
+
+        @keyframes fadeIn {
+            from { opacity: 0; transform: translateY(-5px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+
+        .thinking .agent-status {
+            width: 100%;
+            justify-content: flex-start;
+        }
     </style>
 </head>
 <body>
@@ -812,184 +835,41 @@
                 // Clear input
                 messageInput.value = '';
                 messageInput.style.height = 'auto';
-                
+
                 try {
-                    let response;
-                    
                     // Check if there's an image or just text
                     if (imageUpload.files.length > 0) {
-                        // Create form data for image upload with optional text
+                        // Image upload - use original fetch method for now
                         const formData = new FormData();
                         formData.append('text', message);
                         formData.append('image', imageUpload.files[0]);
-                        
-                        // Send to backend using the /upload endpoint
-                        response = await fetch('/upload', {
+
+                        const response = await fetch('/upload', {
                             method: 'POST',
                             body: formData,
-                            credentials: 'include' // Important for cookie handling
+                            credentials: 'include'
                         });
-                    } else {
-                        // Text-only query using the /chat endpoint with JSON
-                        response = await fetch('/chat', {   //相对地址，http://localhost:8000/chat
-                            method: 'POST',
-                            headers: {
-                                'Content-Type': 'application/json',
-                            },
-                            body: JSON.stringify({
-                                query: message,
-                                conversation_history: [] // You might want to maintain this if needed
-                            }),
-                            credentials: 'include' // Important for cookie handling
-                        });
-                    }
-                    
-                    const data = await response.json();
-                    if (!response.ok) {
-                        throw new Error(data.detail || data.response || `Request failed with status ${response.status}`);
-                    }
-                    
-                    // Remove thinking indicator
-                    chatBody.removeChild(thinkingElement);
-                    
-                    // Add response to chat
-                    // 创建一个 <div> 元素作为助手消息的容器, 并添加类名以便样式渲染
-                    const assistantMessageElement = document.createElement('div');
-                    assistantMessageElement.className = 'message assistant-message';
-                    
-                    // Get clean text for TTS (without markdown)
-                    // 语音合成需要纯文本
-                    const cleanText = removeMarkdown(data.response);
-                    
-                    // Build HTML content for the response with audio controls
-                    // 构建助手消息的 HTML 内容，包含语音播放按钮
-                    // 包含agent名称、Markdown 解析后的响应文本、语音播放按钮
-                    let assistantHtml = `
-                        <div class="agent-tag">${agentLabel(data.agent)}</div>
-                        <div>${renderMarkdown(data.response)}</div>
-                        <div class="audio-controls mt-2">
-                            <button class="btn btn-sm btn-outline-primary play-tts-btn">
-                                <i class="fas fa-play"></i> ${uiText('play_voice')}
-                            </button>
-                        </div>
-                    `;
 
-                    // Add human validation UI if required
-                    if (data.agent.includes("HUMAN_VALIDATION")) {
-                        assistantHtml += `
-                            <div class="mt-3 p-3 border rounded bg-light">
-                                <p><strong>${uiText('validation_required')}</strong></p>
-                                <button class="btn btn-success btn-sm validate-btn" data-validation="yes" data-validation-id="${data.validation_id}">✔ ${uiText('yes')}</button>
-                                <button class="btn btn-danger btn-sm validate-btn" data-validation="no" data-validation-id="${data.validation_id}">✖ ${uiText('no')}</button>
-                                <textarea class="form-control mt-2 validation-comments" rows="2" placeholder="${uiText('comments_placeholder')}"></textarea>
-                            </div>
-                        `;
-                    }
-                    
-                    assistantMessageElement.innerHTML = DOMPurify.sanitize(assistantHtml);
-                    chatBody.appendChild(assistantMessageElement);
-
-                    // Attach validation button events if human validation is required
-                    if (data.agent.includes("HUMAN_VALIDATION")) {
-                        assistantMessageElement.querySelectorAll('.validate-btn').forEach(button => {
-                            button.addEventListener('click', async function () {
-                                const validation = this.getAttribute('data-validation');
-                                const validationId = this.getAttribute('data-validation-id');
-                                // Use the closest container to get the textarea value
-                                const comments = this.closest('.p-3').querySelector('.validation-comments').value;
-                                await sendValidation(validation, comments, validationId, this.closest('.p-3'));
-                            });
-                        });
-                    }
-                    
-                    // Get the play button and add click event to speak text
-                    const playButton = assistantMessageElement.querySelector('.play-tts-btn');
-
-                    playButton.addEventListener('click', async function () {
-                        // Get a reasonable amount of text to convert to speech (limit to 1000 chars to keep requests smaller)
-                        const textForSpeech = cleanText.length > 1000 ? cleanText.substring(0, 1000) + "..." : cleanText;
-
-                        // Disable the button while generating speech
-                        this.disabled = true;
-                        this.innerHTML = `<i class="fas fa-spinner fa-spin"></i> ${uiText('generating')}`;
-
-                        try {
-                            // Get the new audio URL
-                            const audioUrl = await generateSpeech(textForSpeech);
-
-                            // Stop and clean up previous audio if playing
-                            if (currentAudio) {
-                                currentAudio.pause();
-                                currentAudio.currentTime = 0;
-                                URL.revokeObjectURL(currentAudio.src);  // Free up memory
-                                currentAudio = null;  // Clear the reference
-                            }
-
-                            // Create a new audio element for the new speech
-                            currentAudio = new Audio(audioUrl);
-
-                            // Set event listeners for button updates
-                            currentAudio.onplay = () => {
-                                this.innerHTML = '<i class="fas fa-pause"></i> Pause';
-                                this.classList.remove('btn-outline-primary');
-                                this.classList.add('btn-primary');
-                                this.disabled = false;
-                            };
-
-                            currentAudio.onpause = () => {
-                                this.innerHTML = `<i class="fas fa-play"></i> ${uiText('play')}`;
-                                this.classList.remove('btn-primary');
-                                this.classList.add('btn-outline-primary');
-                            };
-
-                            currentAudio.onended = () => {
-                                this.innerHTML = `<i class="fas fa-play"></i> ${uiText('play_again')}`;
-                                this.classList.remove('btn-primary');
-                                this.classList.add('btn-outline-primary');
-                                URL.revokeObjectURL(audioUrl);  // Free memory after playback
-                                currentAudio = null;  // Ensure reference is cleared
-                            };
-
-                            // Toggle play/pause on button click
-                            this.onclick = () => {
-                                if (currentAudio && currentAudio.paused) {
-                                    currentAudio.play();
-                                } else {
-                                    currentAudio.pause();
-                                }
-                            };
-
-                            // Play the generated speech
-                            currentAudio.play();
-                        } catch (error) {
-                            console.error("TTS Error:", error);
-                            this.innerHTML = `<i class="fas fa-exclamation-triangle"></i> ${uiText('voice_failed')}`;
-                            this.disabled = false;
+                        const data = await response.json();
+                        if (!response.ok) {
+                            throw new Error(data.detail || data.response || `Request failed with status ${response.status}`);
                         }
-                    });
-                    
-                    // Store messages for display purposes only
-                    displayMessages.push({
-                        role: "user",
-                        content: message,
-                        image: imageDataUrl
-                    });
-                    
-                    displayMessages.push({
-                        role: "assistant",
-                        content: data.response,
-                        agent: data.agent,
-                    });
-                    
-                    // Clear file upload preview
-                    imageUpload.value = '';
-                    previewContainer.style.display = 'none';
-                    
+
+                        // Remove thinking indicator
+                        chatBody.removeChild(thinkingElement);
+                        handleAssistantResponse(data);
+                    } else {
+                        // Text-only query - use SSE streaming
+                        handleStreamingResponse(message, thinkingElement);
+                    }
+
                 } catch (error) {
                     console.error("Error:", error);
                     // Remove thinking indicator
-                    chatBody.removeChild(thinkingElement);
-                    
+                    if (thinkingElement.parentNode) {
+                        chatBody.removeChild(thinkingElement);
+                    }
+
                     // Add error message
                     const errorElement = document.createElement('div');
                     errorElement.className = 'message assistant-message';
@@ -1133,6 +1013,340 @@
                 console.error("Error generating speech:", error);
                 throw error;
             }
+        }
+
+        // Handle streaming response via SSE
+        function handleStreamingResponse(message, thinkingElement) {
+            const chatBody = document.getElementById('chat-body');
+            const eventSource = new EventSource(`/chat-stream?query=${encodeURIComponent(message)}`);
+
+            let assistantMessageElement = null;
+            let currentAgent = '';
+            let accumulatedText = '';  // Accumulated text from tokens
+            let finalResponseData = null;
+            let renderDebounceTimer = null;
+
+            eventSource.addEventListener('message', (e) => {
+                try {
+                    const data = JSON.parse(e.data);
+                    console.log('SSE event received:', data.type, data);
+
+                    switch(data.type) {
+                        case 'status':
+                            // Update agent badge in thinking indicator
+                            currentAgent = data.agent;
+                            console.log('Status update:', data.agent, data.message);
+                            if (thinkingElement.parentNode) {
+                                const agentStatus = thinkingElement.querySelector('.agent-status') || document.createElement('div');
+                                agentStatus.className = 'agent-status';
+                                agentStatus.innerHTML = `<span class="agent-tag">${agentLabel(data.agent)}</span>`;
+                                if (!thinkingElement.querySelector('.agent-status')) {
+                                    thinkingElement.insertBefore(agentStatus, thinkingElement.firstChild);
+                                }
+                            }
+                            break;
+
+                        case 'token':
+                            // Accumulate tokens for typewriter effect
+                            accumulatedText += data.content;
+
+                            // Create assistant message container if not exists
+                            if (!assistantMessageElement) {
+                                if (thinkingElement.parentNode) {
+                                    chatBody.removeChild(thinkingElement);
+                                }
+
+                                assistantMessageElement = document.createElement('div');
+                                assistantMessageElement.className = 'message assistant-message';
+                                assistantMessageElement.innerHTML = `
+                                    <div class="agent-tag">${agentLabel(currentAgent)}</div>
+                                    <div class="response-content"></div>
+                                `;
+                                chatBody.appendChild(assistantMessageElement);
+                            }
+
+                            // Debounce rendering (50ms) - avoid DOM update on every token
+                            clearTimeout(renderDebounceTimer);
+                            renderDebounceTimer = setTimeout(() => {
+                                const contentDiv = assistantMessageElement.querySelector('.response-content');
+                                contentDiv.innerHTML = renderMarkdown(accumulatedText);
+                                chatBody.scrollTop = chatBody.scrollHeight;
+                            }, 50);
+                            break;
+
+                        case 'response':
+                            // Final response received
+                            console.log('Response received, content length:', data.content ? data.content.length : 0);
+                            finalResponseData = data;
+
+                            // If no tokens were received, display complete response
+                            if (!assistantMessageElement) {
+                                if (thinkingElement.parentNode) {
+                                    chatBody.removeChild(thinkingElement);
+                                }
+                                handleAssistantResponse(data);
+                            } else {
+                                // Add interactive buttons (TTS, validation)
+                                addInteractiveButtons(assistantMessageElement, data);
+                            }
+                            break;
+
+                        case 'done':
+                            // Stream complete
+                            console.log('Stream done, closing EventSource');
+                            eventSource.close();
+                            clearTimeout(renderDebounceTimer);
+
+                            // Final render
+                            if (assistantMessageElement && accumulatedText) {
+                                const contentDiv = assistantMessageElement.querySelector('.response-content');
+                                contentDiv.innerHTML = renderMarkdown(accumulatedText);
+                            }
+
+                            chatBody.scrollTop = chatBody.scrollHeight;
+                            break;
+
+                        case 'error':
+                            eventSource.close();
+                            if (thinkingElement.parentNode) {
+                                chatBody.removeChild(thinkingElement);
+                            }
+
+                            const errorElement = document.createElement('div');
+                            errorElement.className = 'message assistant-message';
+                            errorElement.innerHTML = `<div class="agent-tag">${agentLabel('System')}</div>`;
+                            const errorMessage = document.createElement('p');
+                            errorMessage.className = 'text-danger';
+                            errorMessage.textContent = data.message || 'An error occurred';
+                            errorElement.appendChild(errorMessage);
+                            chatBody.appendChild(errorElement);
+                            break;
+                    }
+
+                    // Auto scroll
+                    chatBody.scrollTop = chatBody.scrollHeight;
+
+                } catch (error) {
+                    console.error('SSE parsing error:', error);
+                }
+            });
+
+            eventSource.onerror = (error) => {
+                console.error('SSE connection error:', error);
+                eventSource.close();
+
+                if (thinkingElement.parentNode) {
+                    chatBody.removeChild(thinkingElement);
+                }
+
+                const errorElement = document.createElement('div');
+                errorElement.className = 'message assistant-message';
+                errorElement.innerHTML = `<div class="agent-tag">${agentLabel('System')}</div>`;
+                const errorMessage = document.createElement('p');
+                errorMessage.className = 'text-danger';
+                errorMessage.textContent = 'Connection lost. Please try again.';
+                errorElement.appendChild(errorMessage);
+                chatBody.appendChild(errorElement);
+            };
+        }
+
+        // Helper: Add TTS and validation buttons to streamed message
+        function addInteractiveButtons(messageElement, data) {
+            const cleanText = removeMarkdown(data.content);
+
+            let buttonsHtml = `
+                <div class="audio-controls mt-2">
+                    <button class="btn btn-sm btn-outline-primary play-tts-btn">
+                        <i class="fas fa-play"></i> ${uiText('play_voice')}
+                    </button>
+                </div>
+            `;
+
+            if (data.needs_validation) {
+                buttonsHtml += `
+                    <div class="mt-3 p-3 border rounded bg-light">
+                        <p><strong>${uiText('validation_required')}</strong></p>
+                        <button class="btn btn-success btn-sm validate-btn" data-validation="yes" data-validation-id="${data.validation_id}">✔ ${uiText('yes')}</button>
+                        <button class="btn btn-danger btn-sm validate-btn" data-validation="no" data-validation-id="${data.validation_id}">✖ ${uiText('no')}</button>
+                        <textarea class="form-control mt-2 validation-comments" rows="2" placeholder="${uiText('comments_placeholder')}"></textarea>
+                    </div>
+                `;
+            }
+
+            messageElement.insertAdjacentHTML('beforeend', DOMPurify.sanitize(buttonsHtml));
+
+            // Attach TTS handler
+            const playButton = messageElement.querySelector('.play-tts-btn');
+            if (playButton) {
+                playButton.addEventListener('click', async function () {
+                    const textForSpeech = cleanText.length > 1000 ? cleanText.substring(0, 1000) + "..." : cleanText;
+                    this.disabled = true;
+                    this.innerHTML = `<i class="fas fa-spinner fa-spin"></i> ${uiText('generating')}`;
+
+                    try {
+                        const audioUrl = await generateSpeech(textForSpeech);
+
+                        if (currentAudio) {
+                            currentAudio.pause();
+                            currentAudio.currentTime = 0;
+                            URL.revokeObjectURL(currentAudio.src);
+                            currentAudio = null;
+                        }
+
+                        currentAudio = new Audio(audioUrl);
+
+                        currentAudio.onplay = () => {
+                            this.innerHTML = '<i class="fas fa-pause"></i> Pause';
+                            this.classList.remove('btn-outline-primary');
+                            this.classList.add('btn-primary');
+                            this.disabled = false;
+                        };
+
+                        currentAudio.onpause = () => {
+                            this.innerHTML = `<i class="fas fa-play"></i> ${uiText('play')}`;
+                            this.classList.remove('btn-primary');
+                            this.classList.add('btn-outline-primary');
+                        };
+
+                        currentAudio.onended = () => {
+                            this.innerHTML = `<i class="fas fa-play"></i> ${uiText('play_again')}`;
+                            this.classList.remove('btn-primary');
+                            this.classList.add('btn-outline-primary');
+                            URL.revokeObjectURL(audioUrl);
+                            currentAudio = null;
+                        };
+
+                        this.onclick = () => {
+                            if (currentAudio && currentAudio.paused) {
+                                currentAudio.play();
+                            } else {
+                                currentAudio.pause();
+                            }
+                        };
+
+                        currentAudio.play();
+                    } catch (error) {
+                        console.error("TTS Error:", error);
+                        this.innerHTML = `<i class="fas fa-exclamation-triangle"></i> ${uiText('voice_failed')}`;
+                        this.disabled = false;
+                    }
+                });
+            }
+
+            // Attach validation handlers
+            if (data.needs_validation) {
+                messageElement.querySelectorAll('.validate-btn').forEach(button => {
+                    button.addEventListener('click', async function () {
+                        const validation = this.getAttribute('data-validation');
+                        const validationId = this.getAttribute('data-validation-id');
+                        const comments = this.closest('.p-3').querySelector('.validation-comments').value;
+                        await sendValidation(validation, comments, validationId, this.closest('.p-3'));
+                    });
+                });
+            }
+        }
+
+        // Handle assistant response (shared by fetch and SSE)
+        function handleAssistantResponse(data) {
+            console.log('handleAssistantResponse called with:', data);
+            const chatBody = document.getElementById('chat-body');
+            const assistantMessageElement = document.createElement('div');
+            assistantMessageElement.className = 'message assistant-message';
+
+            const cleanText = removeMarkdown(data.content || data.response);
+            console.log('Clean text length:', cleanText.length);
+
+            let assistantHtml = `
+                <div class="agent-tag">${agentLabel(data.agent)}</div>
+                <div>${renderMarkdown(data.content || data.response)}</div>
+                <div class="audio-controls mt-2">
+                    <button class="btn btn-sm btn-outline-primary play-tts-btn">
+                        <i class="fas fa-play"></i> ${uiText('play_voice')}
+                    </button>
+                </div>
+            `;
+
+            if (data.agent.includes("HUMAN_VALIDATION") || data.needs_validation) {
+                assistantHtml += `
+                    <div class="mt-3 p-3 border rounded bg-light">
+                        <p><strong>${uiText('validation_required')}</strong></p>
+                        <button class="btn btn-success btn-sm validate-btn" data-validation="yes" data-validation-id="${data.validation_id}">✔ ${uiText('yes')}</button>
+                        <button class="btn btn-danger btn-sm validate-btn" data-validation="no" data-validation-id="${data.validation_id}">✖ ${uiText('no')}</button>
+                        <textarea class="form-control mt-2 validation-comments" rows="2" placeholder="${uiText('comments_placeholder')}"></textarea>
+                    </div>
+                `;
+            }
+
+            assistantMessageElement.innerHTML = DOMPurify.sanitize(assistantHtml);
+            chatBody.appendChild(assistantMessageElement);
+
+            if (data.agent.includes("HUMAN_VALIDATION") || data.needs_validation) {
+                assistantMessageElement.querySelectorAll('.validate-btn').forEach(button => {
+                    button.addEventListener('click', async function () {
+                        const validation = this.getAttribute('data-validation');
+                        const validationId = this.getAttribute('data-validation-id');
+                        const comments = this.closest('.p-3').querySelector('.validation-comments').value;
+                        await sendValidation(validation, comments, validationId, this.closest('.p-3'));
+                    });
+                });
+            }
+
+            const playButton = assistantMessageElement.querySelector('.play-tts-btn');
+            playButton.addEventListener('click', async function () {
+                const textForSpeech = cleanText.length > 1000 ? cleanText.substring(0, 1000) + "..." : cleanText;
+                this.disabled = true;
+                this.innerHTML = `<i class="fas fa-spinner fa-spin"></i> ${uiText('generating')}`;
+
+                try {
+                    const audioUrl = await generateSpeech(textForSpeech);
+
+                    if (currentAudio) {
+                        currentAudio.pause();
+                        currentAudio.currentTime = 0;
+                        URL.revokeObjectURL(currentAudio.src);
+                        currentAudio = null;
+                    }
+
+                    currentAudio = new Audio(audioUrl);
+
+                    currentAudio.onplay = () => {
+                        this.innerHTML = '<i class="fas fa-pause"></i> Pause';
+                        this.classList.remove('btn-outline-primary');
+                        this.classList.add('btn-primary');
+                        this.disabled = false;
+                    };
+
+                    currentAudio.onpause = () => {
+                        this.innerHTML = `<i class="fas fa-play"></i> ${uiText('play')}`;
+                        this.classList.remove('btn-primary');
+                        this.classList.add('btn-outline-primary');
+                    };
+
+                    currentAudio.onended = () => {
+                        this.innerHTML = `<i class="fas fa-play"></i> ${uiText('play_again')}`;
+                        this.classList.remove('btn-primary');
+                        this.classList.add('btn-outline-primary');
+                        URL.revokeObjectURL(audioUrl);
+                        currentAudio = null;
+                    };
+
+                    this.onclick = () => {
+                        if (currentAudio && currentAudio.paused) {
+                            currentAudio.play();
+                        } else {
+                            currentAudio.pause();
+                        }
+                    };
+
+                    currentAudio.play();
+                } catch (error) {
+                    console.error("TTS Error:", error);
+                    this.innerHTML = `<i class="fas fa-exclamation-triangle"></i> ${uiText('voice_failed')}`;
+                    this.disabled = false;
+                }
+            });
+
+            chatBody.scrollTop = chatBody.scrollHeight;
         }
 
         // Function to send human validated response

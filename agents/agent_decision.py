@@ -779,6 +779,108 @@ def build_thread_config(session_id: str) -> Dict:
     return {"configurable": {"thread_id": session_id}}
 
 
+async def process_query_streaming(
+    query: Union[str, Dict],
+    *,
+    session_id: str,
+    locale: str = DEFAULT_LOCALE,
+):
+    """
+    Process a user query through the agent decision system with SSE streaming.
+
+    Args:
+        query: User input (text string or dict with text and image)
+        session_id: HTTP session identifier used to isolate LangGraph checkpoint state
+        locale: Response language for all fixed text, including crisis responses
+
+    Yields:
+        Dict events for SSE streaming (type: status/response/done/error)
+    """
+    start_time = time.time()
+    success = True
+    agent_name = "UNKNOWN"
+
+    try:
+        graph = create_agent_graph()
+
+        state = init_agent_state(locale)
+        state["current_input"] = query
+
+        if isinstance(query, dict):
+            query = query.get("text", "") + ", user uploaded an image for diagnosis."
+
+        state["messages"] = [HumanMessage(content=query)]
+
+        # Stream graph execution with token-level events
+        config_dict = build_thread_config(session_id)
+        config_dict["recursion_limit"] = 20
+
+        # Use astream_events to capture LLM token streaming
+        current_agent = "UNKNOWN"
+
+        async for event in graph.astream_events(state, config_dict, version='v2'):
+            kind = event.get("event")
+
+            # Node start - send status update
+            if kind == "on_chain_start":
+                node_name = event.get("name", "")
+                if node_name in ["analyze_input", "route_to_agent", "CRISIS_AGENT",
+                                 "CONVERSATION_AGENT", "RAG_AGENT", "WEB_SEARCH_PROCESSOR_AGENT",
+                                 "CHEST_XRAY_AGENT", "check_validation", "apply_guardrails"]:
+                    current_agent = node_name
+                    yield {
+                        "type": "status",
+                        "agent": node_name,
+                        "message": f"Processing with {node_name}"
+                    }
+
+            # LLM token streaming - the key for typewriter effect!
+            elif kind == "on_chat_model_stream":
+                chunk = event.get("data", {}).get("chunk")
+                if chunk and hasattr(chunk, 'content'):
+                    token_content = chunk.content
+                    if token_content:
+                        yield {
+                            "type": "token",
+                            "content": token_content,
+                            "agent": current_agent
+                        }
+
+            # Node end - extract agent name from output
+            elif kind == "on_chain_end":
+                output = event.get("data", {}).get("output", {})
+                if isinstance(output, dict) and "agent_name" in output:
+                    agent_name = output["agent_name"]
+
+        # Get final state (for validation and metadata)
+        final_state = await graph.ainvoke(state, config_dict)
+        response_text = final_state["messages"][-1].content
+        agent_name = final_state.get("agent_name", "UNKNOWN")
+
+        # Final response event (as backup if no tokens were streamed)
+        result = {
+            "type": "response",
+            "agent": agent_name,
+            "content": response_text,
+            "locale": locale
+        }
+
+        if final_state.get("needs_human_validation"):
+            result["needs_validation"] = True
+
+        yield result
+
+    except Exception as e:
+        success = False
+        yield {
+            "type": "error",
+            "message": str(e)
+        }
+    finally:
+        duration_ms = (time.time() - start_time) * 1000
+        record_agent_call(agent_name, duration_ms, success)
+
+
 def process_query(
     query: Union[str, Dict],
     *,
