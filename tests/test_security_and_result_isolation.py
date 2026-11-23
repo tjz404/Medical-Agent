@@ -48,7 +48,7 @@ class SecurityAndResultIsolationTest(unittest.TestCase):
                 for node in ast.walk(function)
             )
         }
-        self.assertEqual(setters, {"set_session_cookie", "set_locale_cookie"})
+        self.assertEqual(setters, {"set_session_cookie", "set_locale_cookie", "set_history_cookie"})
         self.assertEqual(APP_SOURCE.count('key="session_id"'), 2)  # set + delete
 
     def test_all_dynamic_html_is_sanitized(self):

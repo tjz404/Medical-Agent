@@ -5,359 +5,319 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Medical Assistant</title>
-    <link rel="icon" type="image/png" href="https://img.icons8.com/fluency/48/chromatography.png">
-    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <link rel="icon" type="image/svg+xml" href="/static/vendor/fontawesome@6.4.0/staff-snake.svg">
+    <link href="/static/vendor/bootstrap@5.3.0/bootstrap.min.css" rel="stylesheet">
+    <link rel="stylesheet" href="/static/vendor/fontawesome@6.4.0/css/all.min.css">
     <style>
+        :root {
+            color-scheme: light;
+            --base: #e9eae7;
+            --surface: #fafbf9;
+            --ink: #252b28;
+            --muted: #626963;
+            --line: #d4d8d1;
+            --primary: #24634d;
+            --primary-dark: #184b39;
+            --raised: 5px 5px 12px #d1d3ce, -5px -5px 12px #ffffff;
+            --recessed: inset 3px 3px 7px #daddd6, inset -3px -3px 7px #ffffff;
+        }
+        * { box-sizing: border-box; letter-spacing: 0; }
         body {
-            background-color: #f5f5f5;
-            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
-        }
-        .chat-container {
-            max-width: 1200px;
-            margin: 0 auto;
-            background-color: #fff;
-            border-radius: 15px;
-            box-shadow: 0 5px 15px rgba(0, 0, 0, 0.08);
-            height: 90vh;
-            display: flex;
-            flex-direction: column;
-        }
-        .chat-header {
-            padding: 15px 20px;
-            border-bottom: 1px solid #eaeaea;
-            background-color: #f8f9fa;
-            border-top-left-radius: 15px;
-            border-top-right-radius: 15px;
-        }
-        .chat-body {
-            flex: 1;
-            overflow-y: auto;
-            padding: 20px;
-            display: flex;
-            flex-direction: column;
-        }
-        .chat-footer {
-            padding: 15px;
-            border-top: 1px solid #eaeaea;
-            background-color: #f8f9fa;
-            border-bottom-left-radius: 15px;
-            border-bottom-right-radius: 15px;
-        }
-        .message {
-            max-width: 80%;
-            margin-bottom: 15px;
-            padding: 10px 15px;
-            border-radius: 15px;
-            position: relative;
-        }
-        .user-message {
-            background-color: #e3f2fd;
-            color: #000;
-            align-self: flex-end;
-            border-bottom-right-radius: 0;
-        }
-        .assistant-message {
-            background-color: #f5f5f5;
-            color: #000;
-            align-self: flex-start;
-            border-bottom-left-radius: 0;
-        }
-        .agent-tag {
-            display: inline-block;
-            background-color: #ebf5ff;
-            color: #0d6efd;
-            padding: 2px 8px;
-            border-radius: 10px;
-            font-size: 0.8em;
-            font-weight: bold;
-            margin-bottom: 5px;
-        }
-        .message-input {
-            border-radius: 20px;
-            padding: 10px 15px;
-            resize: none;
-        }
-        .file-upload-container {
-            position: relative;
-            overflow: hidden;
-            display: inline-block;
-        }
-        .file-upload-btn {
-            border: none;
-            color: white;
-            border-radius: 50%;
-            width: 40px;
-            height: 40px;
-            cursor: pointer;
-        }
-        .file-upload-input {
-            position: absolute;
-            top: 0;
-            right: 0;
             margin: 0;
-            padding: 0;
-            font-size: 20px;
-            cursor: pointer;
-            opacity: 0;
-            filter: alpha(opacity=0);
+            background: var(--base);
+            color: var(--ink);
+            font: 14px/1.6 'Inter', 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
         }
-        .preview-container {
-            margin-top: 10px;
-            display: none;
-        }
-        .preview-image {
-            max-width: 100px;
-            max-height: 100px;
-            border-radius: 5px;
-        }
-        .result-image {
-            max-width: 300px;
-            max-height: 300px;
-            border-radius: 5px;
-            margin-top: 10px;
-            box-shadow: 0 2px 5px rgba(0, 0, 0, 0.1);
-        }
-        .image-side-by-side {
-            display: flex;
-            flex-wrap: wrap;
-            gap: 10px;
-            margin-top: 10px;
-        }
-        .image-container {
-            flex: 1;
-            min-width: 200px;
-        }
-        .image-caption {
-            font-size: 0.85em;
-            text-align: center;
-            margin-top: 5px;
-            color: #666;
-        }
-        .thinking {
+        button, input, select, textarea { font: inherit; }
+        button { touch-action: manipulation; }
+        :focus-visible { outline: 3px solid var(--primary); outline-offset: 4px; }
+        .app-shell { height: 100vh; height: 100dvh; display: flex; flex-direction: column; }
+        .app-header {
+            min-height: 88px;
+            padding: 18px 40px;
             display: flex;
             align-items: center;
-            padding: 10px;
+            justify-content: space-between;
+            gap: 24px;
+            border-bottom: 1px solid var(--line);
         }
-        .dot {
-            height: 8px;
-            width: 8px;
-            margin-right: 5px;
-            background-color: #0d6efd;
-            border-radius: 50%;
-            display: inline-block;
-            animation: pulse 1.5s infinite ease-in-out;
+        .brand { display: flex; align-items: center; gap: 14px; min-width: 0; }
+        .brand-mark {
+            width: 44px; height: 44px; flex: 0 0 44px;
+            display: grid; place-items: center;
+            background: var(--base); color: var(--primary);
+            box-shadow: var(--raised); border-radius: 8px; font-size: 22px;
         }
-        .dot:nth-child(2) {
-            animation-delay: 0.3s;
+        .brand-title { font-size: 18px; font-weight: 600; line-height: 1.4; }
+        .brand-caption { font-size: 11px; color: var(--muted); }
+        .header-actions { display: flex; align-items: center; gap: 12px; flex-shrink: 0; }
+        .language-control { display: flex; align-items: center; gap: 8px; color: var(--muted); }
+        .language-control .form-select {
+            width: 92px; padding-block: 8px; border: 0; background-color: transparent;
+            color: var(--ink); font-size: 13px; box-shadow: none;
         }
-        .dot:nth-child(3) {
-            animation-delay: 0.6s;
+        .action-divider { height: 24px; width: 1px; background: var(--line); margin-inline: 4px; }
+        .icon-button {
+            width: 40px; height: 40px; flex: 0 0 40px;
+            display: inline-flex; align-items: center; justify-content: center;
+            border: 1px solid transparent; border-radius: 8px;
+            background: transparent; color: var(--muted); cursor: pointer;
+            transition: background .15s, box-shadow .15s, color .15s;
         }
-        @keyframes pulse {
-            0% { transform: scale(0.8); opacity: 0.5; }
-            50% { transform: scale(1.2); opacity: 1; }
-            100% { transform: scale(0.8); opacity: 0.5; }
+        .icon-button:hover { color: var(--ink); background: var(--base); box-shadow: var(--raised); }
+        .icon-button:active { box-shadow: var(--recessed); }
+        .icon-button:disabled, .btn:disabled { opacity: .45; cursor: not-allowed; box-shadow: none; }
+        .header-actions .icon-button { border-color: var(--line); }
+        .app-layout { flex: 1; min-height: 0; display: flex; }
+        .sidebar { width: 260px; flex: 0 0 260px; min-height: 0; border-right: 1px solid var(--line); background: #eef0eb; display: flex; flex-direction: column; }
+        .sidebar-heading { padding: 16px; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+        .sidebar-heading h2 { font-size: 14px; margin: 0; }
+        .sidebar-close, #history-btn, .sidebar-backdrop { display: none; }
+        .history-list { display: flex; flex-direction: column; gap: 6px; padding: 0 10px 16px; overflow-y: auto; min-height: 0; }
+        .history-row { display: flex; align-items: center; gap: 2px; min-width: 0; }
+        .history-row .icon-button { width: 32px; height: 32px; flex-basis: 32px; }
+        .history-open { flex: 1; min-width: 0; border: 0; background: transparent; color: var(--ink); text-align: left; padding: 8px; border-radius: 6px; }
+        .history-open:hover, .history-open[aria-current="true"] { background: #e1eae0; }
+        .history-title { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .history-date { display: block; color: var(--muted); font-size: 12px; }
+        .history-menu { position: fixed; z-index: 1060; width: 200px; padding: 5px; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 8px 24px #252b2826; }
+        .history-menu button { display: flex; align-items: center; gap: 10px; width: 100%; border: 0; background: transparent; padding: 10px; color: var(--ink); text-align: left; border-radius: 4px; }
+        .history-menu button:hover, .history-menu button:focus-visible { background: #e1eae0; }
+        .history-menu button[data-action="delete"] { color: #a83d3d; }
+        .workspace { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+        .workspace-heading {
+            width: min(100%, 1080px); margin: 0 auto; padding: 22px 32px 16px;
+            display: flex; align-items: center; justify-content: space-between; gap: 16px;
         }
-        .sidebar {
-            background-color: #f8f9fa;
-            padding: 20px;
-            border-radius: 15px;
-            box-shadow: 0 5px 15px rgba(0, 0, 0, 0.08);
-            height: 90vh;
-            overflow-y: auto;
+        .workspace-heading h1 { font-size: 14px; font-weight: 500; margin: 0; }
+        .workspace-heading h1 i { margin-right: 9px; color: var(--muted); }
+        .session-status { display: flex; align-items: center; gap: 7px; color: var(--muted); font-size: 12px; }
+        .status-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--primary); }
+        .session-status.is-pending .status-dot { background: #936114; animation: pulse 1.5s infinite; }
+        .chat-container { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+        .chat-body {
+            flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain;
+            padding: 20px max(32px, calc((100% - 1016px) / 2));
+            display: flex; flex-direction: column; scrollbar-width: thin; scrollbar-color: #bac0b7 transparent;
         }
-        .sidebar h5 {
-            margin-bottom: 15px;
-            border-bottom: 1px solid #eaeaea;
-            padding-bottom: 10px;
+        .welcome-state { width: 100%; max-width: 760px; margin: auto; padding: 24px 0 40px; }
+        .welcome-emblem {
+            width: 64px; height: 64px; display: grid; place-items: center;
+            border-radius: 8px; color: var(--primary); box-shadow: var(--raised);
+            font-size: 28px; margin-bottom: 28px;
         }
-        .agent-info {
-            margin-bottom: 15px;
+        .welcome-eyebrow { color: var(--primary); font-size: 13px; font-weight: 500; margin-bottom: 8px; }
+        .welcome-state h2 { font-size: 28px; line-height: 1.5; font-weight: 600; margin: 0 0 28px; }
+        .suggestions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+        .suggestion {
+            min-height: 126px; padding: 18px; text-align: left; border: 1px solid var(--line);
+            border-radius: 8px; color: var(--ink); background: var(--surface);
+            display: flex; flex-direction: column; align-items: flex-start; gap: 14px;
+            transition: border-color .15s, box-shadow .15s;
         }
-        .agent-info h6 {
-            color: #0d6efd;
+        .suggestion:hover { border-color: var(--primary); box-shadow: 0 4px 12px #252b280a; }
+        .suggestion > i { font-size: 17px; color: var(--primary); }
+        .suggestion:nth-child(2) > i { color: #92601c; }
+        .suggestion:nth-child(3) > i { color: #765c73; }
+        .suggestion-label { width: 100%; display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+        .suggestion-label i { color: var(--muted); font-size: 12px; }
+        .message { max-width: 88%; margin: 0 0 24px; padding: 20px 24px; border-radius: 8px; overflow-wrap: anywhere; }
+        .user-message { background: #d7e3d7; color: #253c2e; align-self: flex-end; border: 1px solid #bdcfbd; }
+        .assistant-message { background: var(--surface); border: 1px solid var(--line); align-self: flex-start; }
+        .message p:last-child { margin-bottom: 0; }
+        .message h1, .message h2, .message h3 { font-size: 18px; line-height: 1.5; margin-top: 18px; }
+        .message a { color: var(--primary-dark); text-underline-offset: 3px; }
+        .message img { max-width: 100%; height: auto; border-radius: 6px; }
+        .message pre { overflow-x: auto; background: #edf0e9; padding: 12px; border-radius: 6px; }
+        .agent-tag { display: inline-block; color: var(--primary); font-size: 12px; font-weight: 600; margin-bottom: 10px; }
+        .message table { display: block; max-width: 100%; overflow-x: auto; border-collapse: collapse; margin: 12px 0; font-size: 13px; }
+        .message th, .message td { border: 1px solid var(--line); padding: 8px 12px; text-align: left; }
+        .message th { background: #e7ece3; font-weight: 600; }
+        .message tr:nth-child(even) { background: #f0f3ed; }
+        .message .bg-light { background: transparent !important; border: 0 !important; border-top: 1px solid var(--line) !important; border-radius: 0 !important; padding-inline: 0 !important; }
+        .chat-footer { width: min(100%, 1080px); margin: 0 auto; padding: 12px 32px 18px; }
+        .composer {
+            background: var(--surface); border: 1px solid #c6cbc1; border-radius: 8px;
+            padding: 16px; box-shadow: 0 4px 18px #252b2808;
         }
+        .composer:focus-within { border-color: var(--primary); box-shadow: 0 0 0 3px #24634d14; }
+        .message-input, .message-input:focus {
+            border: 0; border-radius: 0; background: transparent; padding: 0 4px;
+            color: var(--ink); min-height: 48px; max-height: 160px; resize: none; box-shadow: none;
+            font-size: 15px; line-height: 1.7;
+        }
+        .message-input::placeholder { color: var(--muted); opacity: 1; }
+        .composer-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 8px; }
+        .composer-tools { display: flex; gap: 4px; align-items: center; }
+        .send-button { color: #fff; background: var(--primary); }
+        .send-button:hover { color: #fff; background: var(--primary-dark); box-shadow: none; }
+        #voice-record-btn.is-recording { color: #a83d3d; background: #f3e1de; }
+        .preview-container { display: none; padding: 0 4px 14px; }
+        .preview-image { width: 64px; height: 64px; object-fit: contain; background: var(--base); border-radius: 6px; }
+        .disclaimer { color: var(--muted); text-align: center; font-size: 11px; margin: 12px 0 0; }
+        .disclaimer i { margin-right: 5px; }
+        .result-image { max-width: min(300px, 100%); max-height: 300px; object-fit: contain; margin-top: 10px; }
+        .image-side-by-side { display: flex; flex-wrap: wrap; gap: 16px; margin-top: 12px; }
+        .image-container { flex: 1 1 180px; min-width: 0; }
+        .image-caption { font-size: 12px; text-align: center; margin-top: 8px; color: var(--muted); }
+        .thinking { display: flex; align-items: center; gap: 5px; min-height: 48px; }
+        .dot { height: 6px; width: 6px; flex-shrink: 0; background: var(--primary); border-radius: 50%; animation: pulse 1.5s infinite; }
+        .dot:nth-last-child(2) { animation-delay: .2s; }
+        .dot:last-child { animation-delay: .4s; }
+        @keyframes pulse { 0%, 100% { opacity: .35; } 50% { opacity: 1; } }
+        .agent-status { display: flex; align-items: center; margin-right: 10px; }
+        .agent-status .agent-tag { margin: 0; }
+        .btn { border-radius: 6px; font-size: 13px; font-weight: 500; }
+        .btn-primary, .btn-success { --bs-btn-bg: var(--primary); --bs-btn-border-color: var(--primary); --bs-btn-hover-bg: var(--primary-dark); --bs-btn-hover-border-color: var(--primary-dark); --bs-btn-active-bg: var(--primary-dark); --bs-btn-active-border-color: var(--primary-dark); }
+        .btn-outline-primary { --bs-btn-color: var(--primary); --bs-btn-border-color: #b4c6b8; --bs-btn-hover-bg: var(--primary); --bs-btn-hover-border-color: var(--primary); --bs-btn-active-bg: var(--primary-dark); --bs-btn-active-border-color: var(--primary-dark); }
+        .btn-danger { --bs-btn-bg: #a83d3d; --bs-btn-border-color: #a83d3d; }
+        .btn-warning { color: var(--muted); background: transparent; border-color: transparent; }
+        .text-muted { color: var(--muted) !important; }
+        .modal-content { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; color: var(--ink); box-shadow: 0 24px 80px #252b2826; }
+        .modal-header, .modal-body, .modal-footer { padding: 24px; }
+        .modal-header, .modal-footer { border-color: var(--line); }
+        .modal-title { font-size: 18px; font-weight: 600; }
+        .modal h6 { font-size: 14px; font-weight: 600; margin-bottom: 20px; }
+        .modal .form-control, .modal .form-select { border: 1px solid var(--line); border-radius: 6px; background-color: #eff1ec; color: var(--ink); box-shadow: var(--recessed); font-size: 14px; padding: 10px 12px; }
+        .modal .form-control:focus { border-color: var(--primary); box-shadow: 0 0 0 3px #24634d14; }
+        .modal .form-label { font-size: 12px; font-weight: 500; }
+        .modal .alert-warning { background: #f3eddd; color: #70511b; border: 1px solid #e0d4b7; border-radius: 6px; font-size: 13px; }
+        .modal .btn-secondary { background: #e7eae3; border-color: #d4d8d1; color: var(--ink); }
+        @media (min-width: 1600px) { .app-header { padding-inline: max(40px, calc((100% - 1400px) / 2)); } }
         @media (max-width: 768px) {
-            .sidebar {
-                height: auto;
-                margin-bottom: 15px;
-            }
+            #history-btn, .sidebar-close { display: inline-flex; }
+            .sidebar { position: fixed; top: 0; bottom: 0; left: 0; width: min(280px, calc(100% - 40px)); z-index: 1045; transform: translateX(-100%); transition: transform .15s; visibility: hidden; }
+            .sidebar.is-open { transform: translateX(0); visibility: visible; }
+            .sidebar-backdrop:not([hidden]) { display: block; position: fixed; inset: 0; background: #252b2866; z-index: 1040; border: 0; }
+            .app-header { min-height: 76px; padding: 14px 20px; gap: 12px; }
+            .brand-title { font-size: 15px; }
+            .brand-caption { font-size: 10px; }
+            .brand { gap: 10px; }
+            .brand-mark { width: 36px; height: 36px; flex-basis: 36px; font-size: 18px; }
+            .header-actions { gap: 6px; }
+            .language-control > i, .action-divider { display: none; }
+            .language-control .form-select { width: 76px; font-size: 12px; padding-left: 4px; }
+            .workspace-heading { padding: 18px 20px 8px; }
+            .chat-body { padding: 16px 20px; }
+            .welcome-state { padding: 24px 0; }
+            .welcome-state h2 { font-size: 24px; margin-bottom: 24px; }
+            .suggestions { grid-template-columns: 1fr; gap: 10px; }
+            .suggestion { min-height: 56px; padding: 14px 16px; flex-direction: row; align-items: center; gap: 14px; }
+            .welcome-emblem { width: 52px; height: 52px; font-size: 24px; margin-bottom: 24px; }
+            .message { max-width: 95%; padding: 16px; margin-bottom: 18px; }
+            .chat-footer { padding: 8px 20px max(12px, env(safe-area-inset-bottom)); }
+            .composer { padding: 12px; }
+            .disclaimer { font-size: 10px; margin-top: 10px; }
+            .modal-header, .modal-body, .modal-footer { padding: 18px; }
         }
-        
-        /* Table styling for markdown tables */
-        .message table {
-            border-collapse: collapse;
-            width: 100%;
-            margin: 10px 0;
-            font-size: 0.9em;
+        @media (max-width: 400px) {
+            .app-header { padding-inline: 12px; }
+            .brand-caption { display: none; }
+            .brand-title { max-width: 100px; font-size: 14px; }
+            .header-actions { gap: 2px; }
+            .header-actions .icon-button { width: 36px; height: 36px; flex-basis: 36px; }
+            .workspace-heading, .chat-body { padding-inline: 16px; }
+            .chat-footer { padding-inline: 12px; }
         }
-        
-        .message th, .message td {
-            border: 1px solid #ddd;
-            padding: 8px;
-            text-align: left;
+        @media (max-width: 768px) and (max-height: 700px) {
+            .welcome-state { padding: 8px 0; }
+            .welcome-emblem { display: none; }
+            .welcome-state h2 { font-size: 20px; margin-bottom: 16px; }
+            .suggestions { gap: 8px; }
+            .suggestion { min-height: 48px; padding-block: 10px; }
         }
-        
-        .message th {
-            background-color: #f2f2f2;
-            font-weight: bold;
-        }
-        
-        .message tr:nth-child(even) {
-            background-color: #f9f9f9;
-        }
-        
-        .message tr:hover {
-            background-color: #f0f0f0;
-        }
-
-        /* Agent status indicator for SSE streaming */
-        .agent-status {
-            display: flex;
-            align-items: center;
-            margin-bottom: 8px;
-            animation: fadeIn 0.3s ease-in;
-        }
-
-        .agent-status .agent-tag {
-            font-size: 0.85em;
-            margin-right: 8px;
-        }
-
-        @keyframes fadeIn {
-            from { opacity: 0; transform: translateY(-5px); }
-            to { opacity: 1; transform: translateY(0); }
-        }
-
-        .thinking .agent-status {
-            width: 100%;
-            justify-content: flex-start;
+        @media (prefers-reduced-motion: reduce) {
+            *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
         }
     </style>
 </head>
 <body>
-    <div class="container-fluid py-4">
-        <div class="row">
-            <!-- Sidebar -->
-            <div class="col-md-3 mb-3">
-                <div class="sidebar">
-                    <h5>
-                        <i class="fas fa-robot me-2"></i>
-                        <span data-i18n="sidebar_title">Medical Assistant</span>
-                    </h5>
-                    <div class="mb-3">
-                        <label class="form-label small text-muted" for="locale-select" data-i18n="language_label">Language</label>
-                        <select id="locale-select" class="form-select form-select-sm">
-                            <option value="en">English</option>
-                            <option value="zh">中文</option>
-                        </select>
-                    </div>
-                    <div class="agent-info">
-                        <h6 data-i18n="available_agents">Available Agents</h6>
-                        <ul class="list-unstyled">
-                            <li><i class="fas fa-comment-medical me-2"></i> <span data-i18n="agent_conversation">Medical Conversation Agent</span></li>
-                            <li><i class="fas fa-database me-2"></i> <span data-i18n="agent_rag">Medical RAG Agent</span></li>
-                            <li><i class="fas fa-search me-2"></i> <span data-i18n="agent_web">Web Search Agent</span></li>
-                        </ul>
-                    </div>
-                    <div class="agent-info">
-                        <h6 data-i18n="cv_agents">Computer Vision Agents</h6>
-                        <ul class="list-unstyled">
-                            <li><i class="fas fa-brain me-2"></i> <span data-i18n="cv_brain">Brain Tumor Detection</span></li>
-                            <li><i class="fas fa-lungs me-2"></i> <span data-i18n="cv_xray">Chest X-ray Covid-19 Classification</span></li>
-                        </ul>
-                    </div>
-                    <div class="agent-info">
-                        <h6 data-i18n="capabilities">Agent Capabilities</h6>
-                        <ul class="list-unstyled">
-                            <li><strong data-i18n="cap_rag_title">Medical RAG Agent:</strong>
-                                <ul>
-                                    <li data-i18n="cap_rag_1">Docling based parsing to extract text, tables, and images from PDFs</li>
-                                    <li data-i18n="cap_rag_2">Embedding markdown formatted text, tables and LLM based image summaries</li>
-                                    <li data-i18n="cap_rag_3">LLM based semantic chunking with structural boundaries</li>
-                                    <li data-i18n="cap_rag_4">LLM based query expansion with related medical terms</li>
-                                    <li data-i18n="cap_rag_5">Qdrant Vector DB hybrid search</li>
-                                    <li data-i18n="cap_rag_6">Input-output guardrails for safe responses</li>
-                                    <li data-i18n="cap_rag_7">Confidence-based handoff to Web Search to prevent hallucinations</li>
-                                </ul>
-                            </li>
-                            <li><strong data-i18n="cap_hitl_title">Human-in-the-loop Verification:</strong>
-                                <ul>
-                                    <li data-i18n="cap_hitl_1">Human verification for CV agents</li>
-                                </ul>
-                            </li>
-                        </ul>
-                    </div>
-                    <div class="agent-info">
-                        <h6 data-i18n="orchestration">Multi-Agent Orchestration</h6>
-                        <ul class="list-unstyled">
-                            <li><i class="fas fa-project-diagram me-2"></i> <span data-i18n="orch_1">Coordinated interaction between agents</span></li>
-                            <li><i class="fas fa-tasks me-2"></i> <span data-i18n="orch_2">Dynamic task allocation based on capabilities</span></li>
-                            <li><i class="fas fa-sync-alt me-2"></i> <span data-i18n="orch_3">Seamless integration of agent responses</span></li>
-                        </ul>
-                    </div>
-                    <button id="clear-chat" class="btn btn-outline-danger w-100 mt-3">
-                        <i class="fas fa-trash me-2"></i> <span data-i18n="clear_conversation">Clear Conversation</span>
-                    </button>
-                    <button id="settings-btn" class="btn btn-outline-secondary w-100 mt-2">
-                        <i class="fas fa-cog me-2"></i> <span data-i18n="llm_settings">LLM Settings</span>
-                    </button>
+    <div class="app-shell">
+        <header class="app-header">
+            <div class="brand">
+                <div class="brand-mark" aria-hidden="true"><i class="fas fa-staff-snake"></i></div>
+                <div>
+                    <div class="brand-title" data-i18n="brand_title">Medical Assistant</div>
+                    <div class="brand-caption">MULTI-AGENT MEDICAL ASSISTANT</div>
                 </div>
             </div>
-            
-            <!-- Chat Container -->
-            <div class="col-md-9">
-                <div class="chat-container">
-                    <div class="chat-header">
-                        <h5 class="mb-0">
-                            <i class="fas fa-stethoscope me-2"></i>
-                            <span data-i18n="app_title">Multi-Agent Medical Assistant</span>
-                        </h5>
-                        <small class="text-muted" data-i18n="app_subtitle">Upload medical images or ask health-related questions</small>
-                    </div>
-
-                    <div id="chat-body" class="chat-body">
-                        <div class="message assistant-message">
-                            <div class="agent-tag" data-i18n="tag_system">System</div>
-                            <p data-i18n="greeting">Hello! I'm your medical assistant. You can ask me health-related questions or upload medical images for analysis.</p>
+            <div class="header-actions">
+                <div class="language-control">
+                    <i class="fas fa-globe" aria-hidden="true"></i>
+                    <select id="locale-select" class="form-select form-select-sm" data-i18n-label="language_label" aria-label="Language" title="Language">
+                        <option value="en">English</option>
+                        <option value="zh">中文</option>
+                    </select>
+                </div>
+                <span class="action-divider" aria-hidden="true"></span>
+                <button type="button" id="history-btn" class="icon-button" aria-controls="history-sidebar" aria-expanded="false" data-i18n-label="history_title" aria-label="Conversation history" title="Conversation history"><i class="fas fa-bars" aria-hidden="true"></i></button>
+                <button type="button" id="clear-chat" class="icon-button" data-i18n-label="clear_conversation" aria-label="Clear conversation" title="Clear conversation"><i class="fas fa-plus" aria-hidden="true"></i></button>
+                <button type="button" id="settings-btn" class="icon-button" data-i18n-label="llm_settings" aria-label="Model settings" title="Model settings"><i class="fas fa-sliders" aria-hidden="true"></i></button>
+            </div>
+        </header>
+        <div class="app-layout">
+        <aside id="history-sidebar" class="sidebar" aria-labelledby="history-sidebar-title">
+            <div class="sidebar-heading">
+                <h2 id="history-sidebar-title" data-i18n="history_title">Conversation history</h2>
+                <button type="button" class="icon-button sidebar-close" data-i18n-label="close" aria-label="Close"><i class="fas fa-xmark" aria-hidden="true"></i></button>
+            </div>
+            <nav id="history-list" class="history-list" data-i18n-label="history_title" aria-label="Conversation history" aria-live="polite"></nav>
+        </aside>
+        <button type="button" class="sidebar-backdrop" hidden tabindex="-1" aria-label="Close"></button>
+        <main class="workspace">
+            <div class="workspace-heading">
+                <h1><i class="far fa-comment-dots" aria-hidden="true"></i><span data-i18n="conversation_title">Health consultation</span></h1>
+                <div id="session-status" class="session-status" role="status"><span class="status-dot" aria-hidden="true"></span><span id="session-status-text" data-i18n="status_ready">Ready</span></div>
+            </div>
+            <div class="chat-container">
+                <div id="chat-body" class="chat-body" role="log" data-i18n-label="conversation_title" aria-label="Health consultation">
+                    <section id="welcome-state" class="welcome-state">
+                        <div class="welcome-emblem" aria-hidden="true"><i class="fas fa-stethoscope"></i></div>
+                        <p class="welcome-eyebrow" data-i18n="welcome_eyebrow">A little more clarity. A little more care.</p>
+                        <h2 data-i18n="welcome_title">What's on your mind today?</h2>
+                        <div class="suggestions">
+                            <button type="button" class="suggestion" data-prompt="prompt_symptoms"><i class="fas fa-notes-medical" aria-hidden="true"></i><span class="suggestion-label"><span data-i18n="suggest_symptoms">Understand my symptoms</span><i class="fas fa-arrow-right" aria-hidden="true"></i></span></button>
+                            <button type="button" class="suggestion" data-prompt="prompt_medication"><i class="fas fa-capsules" aria-hidden="true"></i><span class="suggestion-label"><span data-i18n="suggest_medication">Medication questions</span><i class="fas fa-arrow-right" aria-hidden="true"></i></span></button>
+                            <button type="button" class="suggestion" data-prompt="prompt_wellness"><i class="fas fa-heart-pulse" aria-hidden="true"></i><span class="suggestion-label"><span data-i18n="suggest_wellness">Everyday wellbeing</span><i class="fas fa-arrow-right" aria-hidden="true"></i></span></button>
                         </div>
-                    </div>
-                    
-                    <div class="chat-footer">
-                        <form id="chat-form" class="d-flex align-items-end">
-                            <div class="file-upload-container me-2">
-                                <button type="button" class="file-upload-btn btn btn-primary">
-                                    <i class="fas fa-paperclip"></i>
-                                </button>
-                                <input type="file" class="file-upload-input" id="image-upload" accept="image/*">
+                    </section>
+                </div>
+                <div class="chat-footer">
+                    <form id="chat-form" class="composer">
+                        <div class="preview-container" id="preview-container">
+                            <div class="d-flex align-items-center gap-2">
+                                <img id="preview-image" class="preview-image" alt="Selected medical image">
+                                <button type="button" class="icon-button" id="remove-image" data-i18n-label="remove_image" aria-label="Remove image" title="Remove image"><i class="fas fa-xmark" aria-hidden="true"></i></button>
                             </div>
-                            
-                            <div class="flex-grow-1">
-                                <div class="preview-container" id="preview-container">
-                                    <div class="d-flex align-items-center mb-2">
-                                        <img id="preview-image" class="preview-image me-2" src="">
-                                        <button type="button" class="btn btn-sm btn-outline-danger" id="remove-image">
-                                            <i class="fas fa-times"></i>
-                                        </button>
-                                    </div>
+                        </div>
+                        <textarea id="message-input" class="form-control message-input" rows="2" data-i18n-placeholder="input_placeholder" data-i18n-label="message_label" aria-label="Your medical question" placeholder="Tell me what's been troubling you..."></textarea>
+                        <div class="composer-toolbar">
+                            <div class="composer-tools">
+                                <div class="file-upload-container">
+                                    <button type="button" id="attach-image" class="icon-button" data-i18n-label="attach_image" aria-label="Attach medical image" title="Attach medical image"><i class="fas fa-paperclip" aria-hidden="true"></i></button>
+                                    <input type="file" id="image-upload" accept="image/png,image/jpeg" hidden>
                                 </div>
-                                <textarea id="message-input" class="form-control message-input" rows="1" data-i18n-placeholder="input_placeholder" placeholder="Ask a medical question..."></textarea>
+                                <button type="button" class="icon-button" id="voice-record-btn" data-i18n-label="record_voice" aria-label="Record voice" title="Record voice"><i class="fas fa-microphone" aria-hidden="true"></i></button>
                             </div>
-                            
-                            <button type="submit" class="btn btn-primary rounded-circle ms-2" style="width: 40px; height: 40px;">
-                                <i class="fas fa-paper-plane"></i>
-                            </button>
-                        </form>
-                    </div>
+                            <button type="submit" id="send-message" class="icon-button send-button" data-i18n-label="send_message" aria-label="Send message" title="Send message"><i class="fas fa-arrow-up" aria-hidden="true"></i></button>
+                        </div>
+                    </form>
+                    <p class="disclaimer"><i class="fas fa-shield-heart" aria-hidden="true"></i><span data-i18n="medical_disclaimer">For reference only, not a medical diagnosis. For emergencies, contact local emergency services.</span></p>
                 </div>
             </div>
+        </main>
         </div>
     </div>
 
-    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/marked/4.0.2/marked.min.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/dompurify@3.2.6/dist/purify.min.js"></script>
+    <div id="history-menu" class="history-menu" role="menu" hidden>
+        <button type="button" role="menuitem" data-action="rename"><i class="fas fa-pen" aria-hidden="true"></i><span data-i18n="history_rename">Rename</span></button>
+        <button type="button" role="menuitem" data-action="export"><i class="fas fa-file-arrow-down" aria-hidden="true"></i><span data-i18n="history_export">Export JSON</span></button>
+        <button type="button" role="menuitem" data-action="delete"><i class="fas fa-trash-can" aria-hidden="true"></i><span data-i18n="history_delete">Delete conversation</span></button>
+    </div>
+
+    <script src="/static/vendor/bootstrap@5.3.0/bootstrap.bundle.min.js"></script>
+    <script src="/static/vendor/marked@4.0.2/marked.umd.js"></script>
+    <script src="/static/vendor/dompurify@3.2.6/purify.min.js"></script>
     <script>
 
         let mediaRecorder;
@@ -366,6 +326,20 @@
         let audioContext;
         let currentAudio = null;  // Store a single audio instance
         let selectedVoiceId = '21m00Tcm4TlvDq8ikWAM'; // Default voice ID (Rachel)
+        let requestPending = false;
+
+        function setRequestPending(pending) {
+            requestPending = pending;
+            document.querySelectorAll('#send-message, #clear-chat, #history-btn, #attach-image, #image-upload, #remove-image, #voice-record-btn').forEach(button => {
+                button.disabled = pending;
+            });
+            document.getElementById('chat-body').setAttribute('aria-busy', String(pending));
+            document.getElementById('session-status').classList.toggle('is-pending', pending);
+            const status = document.getElementById('session-status-text');
+            status.dataset.i18n = pending ? 'status_working' : 'status_ready';
+            status.textContent = uiText(status.dataset.i18n);
+            if (!pending) document.dispatchEvent(new Event('conversation-settled'));
+        }
 
         function renderMarkdown(value) {
             return DOMPurify.sanitize(marked.parse(String(value ?? '')));
@@ -433,6 +407,46 @@
             // Static markup carries its own English text via data-i18n; only strings
             // built in JS need an English entry here.
             en: {
+                brand_title: 'Medical Assistant',
+                language_label: 'Language',
+                clear_conversation: 'New conversation',
+                history_title: 'Conversation history',
+                history_empty: 'No conversations yet',
+                history_failed: 'Could not load conversation history. Please try again.',
+                history_delete: 'Delete conversation',
+                history_delete_confirm: 'Permanently delete this conversation?',
+                history_delete_failed: 'Could not delete this conversation. Please try again.',
+                history_more: 'Conversation actions',
+                history_rename: 'Rename',
+                history_rename_prompt: 'Conversation name',
+                history_title_invalid: 'Enter a name of 1 to 80 characters, without line breaks.',
+                history_action_failed: 'Could not update or export the conversation. Please try again.',
+                history_export: 'Export JSON',
+                close: 'Close',
+                llm_settings: 'Model settings',
+                conversation_title: 'Health consultation',
+                status_ready: 'Ready',
+                status_working: 'Thinking...',
+                welcome_eyebrow: 'A little more clarity. A little more care.',
+                welcome_title: "What's on your mind today?",
+                suggest_symptoms: 'Understand my symptoms',
+                suggest_medication: 'Medication questions',
+                suggest_wellness: 'Everyday wellbeing',
+                prompt_symptoms: "I'd like to understand these symptoms: ",
+                prompt_medication: 'I have a question about this medication: ',
+                prompt_wellness: 'How can I improve my sleep quality?',
+                attach_image: 'Attach medical image (JPG or PNG)',
+                remove_image: 'Remove image',
+                record_voice: 'Record voice',
+                stop_recording: 'Stop recording',
+                send_message: 'Send message',
+                message_label: 'Your medical question',
+                invalid_image: 'Please choose a JPG or PNG image.',
+                clear_failed: 'Could not clear the conversation. Please try again.',
+                connection_lost: 'Connection lost. Please try again.',
+                microphone_unavailable: 'Voice recording is not available. Check browser permissions and use HTTPS or localhost.',
+                transcribing: 'Transcribing...',
+                transcription_failed: 'Could not transcribe speech. Please try again or type your message.',
                 play_voice: 'Play Voice Response',
                 play: 'Play',
                 play_again: 'Play Again',
@@ -449,38 +463,55 @@
                 fetching_models: 'Fetching models...',
                 no_models_found: 'No models found',
                 select_model: 'Click a model to select it',
+                provider_label: 'Provider preset',
+                provider_custom: 'Custom / current settings',
+                provider_ark: 'Volcengine Ark / Doubao',
+                provider_qwen: 'Alibaba Cloud / Qwen',
+                provider_key_required: 'Enter an API key for the new provider before saving or fetching models.',
             },
             zh: {
-                sidebar_title: '医疗助手',
+                brand_title: '医疗助手',
                 language_label: '语言',
-                available_agents: '可用 Agent',
-                agent_conversation: '医疗对话 Agent',
-                agent_rag: '医学知识库 Agent',
-                agent_web: '联网检索 Agent',
-                cv_agents: '医学影像 Agent',
-                cv_brain: '脑肿瘤检测',
-                cv_xray: '胸片 Covid-19 分类',
-                capabilities: 'Agent 能力',
-                cap_rag_title: '医学知识库 Agent：',
-                cap_rag_1: '基于 Docling 解析 PDF 中的文本、表格和图片',
-                cap_rag_2: '嵌入 Markdown 文本、表格和基于大模型的图片摘要',
-                cap_rag_3: '基于大模型的语义分块，保留结构边界',
-                cap_rag_4: '基于大模型的查询扩展，补充相关医学术语',
-                cap_rag_5: 'Qdrant 向量库混合检索',
-                cap_rag_6: '输入输出护栏，保证回复安全',
-                cap_rag_7: '低置信度时转交联网检索，减少幻觉',
-                cap_hitl_title: '人工复核：',
-                cap_hitl_1: '影像 Agent 的结论需人工确认',
-                orchestration: '多 Agent 协同',
-                orch_1: 'Agent 之间协同交互',
-                orch_2: '按能力动态分配任务',
-                orch_3: '整合各 Agent 的回复',
-                clear_conversation: '清空对话',
-                app_title: '多 Agent 医疗助手',
-                app_subtitle: '上传医学影像或提出健康相关问题',
+                clear_conversation: '新建对话',
+                history_title: '对话记录',
+                history_empty: '暂无对话记录',
+                history_failed: '读取对话记录失败，请重试。',
+                history_delete: '删除对话',
+                history_delete_confirm: '确定永久删除这条对话记录吗？',
+                history_delete_failed: '删除对话失败，请重试。',
+                history_more: '对话操作',
+                history_rename: '重命名',
+                history_rename_prompt: '对话名称',
+                history_title_invalid: '请输入 1 至 80 个字符的名称，不含换行。',
+                history_action_failed: '操作失败，请重试。',
+                history_export: '保存为 JSON',
+                close: '关闭',
+                conversation_title: '健康咨询',
+                status_ready: '就绪',
+                status_working: '正在思考…',
+                welcome_eyebrow: '多一份了解，少一份担心。',
+                welcome_title: '今天，有什么想聊的健康问题？',
+                suggest_symptoms: '了解身体症状',
+                suggest_medication: '咨询用药问题',
+                suggest_wellness: '关注日常健康',
+                prompt_symptoms: '我想了解这些身体症状：',
+                prompt_medication: '我想咨询这种药物的使用注意事项：',
+                prompt_wellness: '怎样改善睡眠质量？',
+                attach_image: '添加医学影像（JPG 或 PNG）',
+                remove_image: '移除图片',
+                record_voice: '语音输入',
+                stop_recording: '停止录音',
+                send_message: '发送消息',
+                message_label: '你的健康问题',
+                invalid_image: '请选择 JPG 或 PNG 格式的图片。',
+                clear_failed: '清空对话失败，请重试。',
+                connection_lost: '连接已断开，请重试。',
+                microphone_unavailable: '无法录音，请检查麦克风权限，并通过 HTTPS 或 localhost 访问。',
+                transcribing: '正在识别语音…',
+                transcription_failed: '语音识别失败，请重试或直接输入文字。',
+                medical_disclaimer: '内容仅供参考，不替代医生诊断。如遇紧急情况，请立即联系当地急救服务。',
                 tag_system: '系统',
-                greeting: '你好，我是你的医疗助手。你可以向我提出健康相关的问题，或上传医学影像进行分析。',
-                input_placeholder: '请输入医学相关问题…',
+                input_placeholder: '说说你的症状或健康困扰…',
                 play_voice: '播放语音回复',
                 play: '播放',
                 play_again: '重新播放',
@@ -491,8 +522,8 @@
                 no: '否',
                 comments_placeholder: '添加评论（可选）',
                 generic_error: '处理您的请求时出错。',
-                llm_settings: 'LLM 设置',
-                settings_title: 'LLM 设置',
+                llm_settings: '模型设置',
+                settings_title: '模型设置',
                 settings_warning: '修改仅对新请求生效。现有对话将继续使用之前的设置。',
                 settings_password_label: '设置密码（如需要）',
                 chat_model_section: '对话模型设置',
@@ -513,6 +544,11 @@
                 fetching_models: '正在获取模型...',
                 no_models_found: '未找到模型',
                 select_model: '点击模型以选择',
+                provider_label: '服务商预设',
+                provider_custom: '自定义 / 当前配置',
+                provider_ark: '火山方舟 / 豆包',
+                provider_qwen: '阿里云百炼 / 通义千问',
+                provider_key_required: '切换服务商后，请填写对应的 API Key，再保存或获取模型。',
             },
         };
 
@@ -547,17 +583,262 @@
             const settingsModal = new bootstrap.Modal(document.getElementById('settingsModal'));
             const saveSettingsBtn = document.getElementById('save-settings-btn');
             const settingsFeedback = document.getElementById('settings-feedback');
-
-            // Add voice recording button to the UI
-            const fileUploadContainer = document.querySelector('.file-upload-container');
-            const voiceButtonHTML = `
-                <button type="button" class="btn btn-warning rounded-circle ms-2 me-2" id="voice-record-btn" style="width: 40px; height: 40px;">
-                    <i class="fas fa-microphone"></i>
-                </button>
-            `;
-            fileUploadContainer.insertAdjacentHTML('afterend', voiceButtonHTML);
-            
+            const providerSelect = document.getElementById('provider-preset');
+            let savedBaseUrl = '';
+            const providerPresets = {
+                ark: { baseUrl: 'https://ark.cn-beijing.volces.com/api/v3', model: 'doubao-seed-2-1-pro-260915' },
+                deepseek: { baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-flash' },
+                openai: { baseUrl: 'https://api.openai.com/v1', model: 'gpt-4.1-mini' },
+                qwen: { baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1', model: 'qwen-plus' },
+            };
+            providerSelect.addEventListener('change', function() {
+                const preset = providerPresets[this.value];
+                if (!preset) return;
+                document.getElementById('openai-base-url').value = preset.baseUrl;
+                document.getElementById('chat-model').value = preset.model;
+                document.getElementById('openai-api-key').value = '';
+                document.getElementById('model-list').classList.add('d-none');
+            });
+            function needsProviderKey() {
+                try {
+                    return new URL(document.getElementById('openai-base-url').value).origin !== new URL(savedBaseUrl).origin
+                        && !document.getElementById('openai-api-key').value.trim();
+                } catch {
+                    return false;
+                }
+            }
             const voiceRecordBtn = document.getElementById('voice-record-btn');
+            const welcomeMarkup = document.getElementById('welcome-state').outerHTML;
+            const historyBtn = document.getElementById('history-btn');
+            const sidebar = document.getElementById('history-sidebar');
+            const backdrop = document.querySelector('.sidebar-backdrop');
+            const historyMenu = document.getElementById('history-menu');
+            let activeConversationId = null;
+            let menuConversation = null;
+            let menuTrigger = null;
+            let historyRefreshTimer;
+
+            function toggleSidebar(open) {
+                sidebar.classList.toggle('is-open', open);
+                backdrop.hidden = !open;
+                historyBtn.setAttribute('aria-expanded', String(open));
+                if (open) sidebar.querySelector('button').focus();
+            }
+
+            function closeHistoryMenu(restoreFocus = false) {
+                historyMenu.hidden = true;
+                menuTrigger?.setAttribute('aria-expanded', 'false');
+                if (restoreFocus) menuTrigger?.focus();
+            }
+
+            function showHistoryMenu(event, conversation, trigger, pointer = false) {
+                event.preventDefault();
+                if (requestPending || isRecording) return;
+                closeHistoryMenu();
+                menuConversation = conversation;
+                menuTrigger = trigger;
+                trigger.setAttribute('aria-expanded', 'true');
+                historyMenu.hidden = false;
+                const rect = trigger.getBoundingClientRect();
+                const x = pointer ? event.clientX : rect.left;
+                const y = pointer ? event.clientY : rect.bottom;
+                historyMenu.style.left = `${Math.max(8, Math.min(x, innerWidth - historyMenu.offsetWidth - 8))}px`;
+                historyMenu.style.top = `${Math.max(8, Math.min(y, innerHeight - historyMenu.offsetHeight - 8))}px`;
+                historyMenu.querySelector('button').focus();
+            }
+
+            historyMenu.addEventListener('click', async event => {
+                const action = event.target.closest('[data-action]')?.dataset.action;
+                if (!action || requestPending || isRecording) return;
+                const conversation = menuConversation;
+                closeHistoryMenu(true);
+                let title;
+                if (action === 'rename') {
+                    title = prompt(uiText('history_rename_prompt'), conversation.title);
+                    if (title === null) return;
+                    title = title.trim();
+                    if (!title || [...title].length > 80 || /[\x00-\x1f]/.test(title)) {
+                        alert(uiText('history_title_invalid'));
+                        return;
+                    }
+                }
+                if (action === 'delete' && !confirm(uiText('history_delete_confirm'))) return;
+                setRequestPending(true);
+                try {
+                    const url = `/conversations/${encodeURIComponent(conversation.id)}`;
+                    const response = await fetch(action === 'export' ? `${url}/export` : url, {
+                        method: action === 'rename' ? 'PATCH' : action === 'delete' ? 'DELETE' : 'GET',
+                        ...(action === 'rename' ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ title }) } : {}),
+                    });
+                    if (!response.ok) throw new Error(uiText('history_action_failed'));
+                    if (action === 'export') {
+                        const blobURL = URL.createObjectURL(await response.blob());
+                        const link = document.createElement('a');
+                        link.href = blobURL;
+                        link.download = `${conversation.title.replace(/[<>:"/\\|?*\x00-\x1f]/g, '_')}.json`;
+                        document.body.appendChild(link);
+                        link.click();
+                        link.remove();
+                        setTimeout(() => URL.revokeObjectURL(blobURL), 1000);
+                    } else {
+                        if (action === 'delete' && conversation.id === activeConversationId) {
+                            activeConversationId = null;
+                            resetConversationView();
+                        }
+                        await loadHistory();
+                    }
+                } catch {
+                    alert(uiText(action === 'delete' ? 'history_delete_failed' : 'history_action_failed'));
+                } finally {
+                    setRequestPending(false);
+                }
+            });
+            historyMenu.addEventListener('keydown', event => {
+                if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
+                event.preventDefault();
+                const buttons = [...historyMenu.querySelectorAll('button')];
+                const index = buttons.indexOf(document.activeElement);
+                buttons[event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1
+                    : (index + (event.key === 'ArrowDown' ? 1 : -1) + buttons.length) % buttons.length].focus();
+            });
+            document.addEventListener('pointerdown', event => {
+                if (!historyMenu.contains(event.target)) closeHistoryMenu();
+            });
+            document.addEventListener('keydown', event => {
+                if (event.key === 'Escape') {
+                    if (!historyMenu.hidden) closeHistoryMenu(true);
+                    else if (sidebar.classList.contains('is-open')) { toggleSidebar(false); historyBtn.focus(); }
+                }
+                if (event.key === 'Tab') closeHistoryMenu();
+                if (event.key === 'Tab' && sidebar.classList.contains('is-open') && matchMedia('(max-width: 768px)').matches) {
+                    const buttons = [...sidebar.querySelectorAll('button:not(:disabled)')];
+                    const first = buttons[0], last = buttons[buttons.length - 1];
+                    if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
+                    else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+                }
+            });
+            window.addEventListener('resize', () => { closeHistoryMenu(); toggleSidebar(false); });
+            document.addEventListener('scroll', () => closeHistoryMenu(), true);
+            document.querySelector('.sidebar-close').addEventListener('click', () => { toggleSidebar(false); historyBtn.focus(); });
+            backdrop.addEventListener('click', () => { toggleSidebar(false); historyBtn.focus(); });
+            document.addEventListener('conversation-settled', () => {
+                clearTimeout(historyRefreshTimer);
+                historyRefreshTimer = setTimeout(() => { if (!requestPending) loadHistory(); }, 100);
+            });
+
+            function resetConversationView() {
+                if (currentAudio) {
+                    currentAudio.pause();
+                    URL.revokeObjectURL(currentAudio.src);
+                    currentAudio = null;
+                }
+                chatBody.innerHTML = welcomeMarkup;
+                messageInput.value = '';
+                messageInput.style.height = 'auto';
+                imageUpload.value = '';
+                previewContainer.style.display = 'none';
+                previewImage.removeAttribute('src');
+                applyStaticTranslations();
+            }
+
+            async function openConversation(id, restoring = false) {
+                if ((!restoring && requestPending) || isRecording) return;
+                setRequestPending(true);
+                try {
+                    const response = await fetch(`/conversations/${encodeURIComponent(id)}/open`, { method: 'POST' });
+                    if (!response.ok) throw new Error(uiText('history_failed'));
+                    const data = await response.json();
+                    resetConversationView();
+                    if (data.messages.length) chatBody.replaceChildren();
+                    for (const message of data.messages) {
+                        if (message.role === 'user') {
+                            const element = document.createElement('div');
+                            element.className = 'message user-message';
+                            const text = document.createElement('p');
+                            text.textContent = message.content;
+                            element.appendChild(text);
+                            chatBody.appendChild(element);
+                        } else {
+                            // Review tokens expire; historical results must not offer stale validation actions.
+                            handleAssistantResponse({ agent: message.agent, content: message.content, historical: true });
+                        }
+                    }
+                    activeConversationId = data.id;
+                    toggleSidebar(false);
+                    messageInput.focus();
+                    chatBody.scrollTop = chatBody.scrollHeight;
+                } finally {
+                    setRequestPending(false);
+                }
+            }
+
+            async function loadHistory(restore = false) {
+                const list = document.getElementById('history-list');
+                list.replaceChildren();
+                if (restore) setRequestPending(true);
+                try {
+                    const response = await fetch('/conversations', { cache: 'no-store' });
+                    if (!response.ok) throw new Error(uiText('history_failed'));
+                    const data = await response.json();
+                    activeConversationId = data.active_id;
+                    if (restore && data.conversations.some(item => item.id === data.active_id)) {
+                        await openConversation(data.active_id, true);
+                    }
+                    if (!data.conversations.length) list.textContent = uiText('history_empty');
+                    for (const conversation of data.conversations) {
+                        const row = document.createElement('div');
+                        row.className = 'history-row';
+                        const open = document.createElement('button');
+                        open.type = 'button';
+                        open.className = 'history-open';
+                        open.setAttribute('aria-current', String(conversation.id === activeConversationId));
+                        const title = document.createElement('span');
+                        title.className = 'history-title';
+                        title.textContent = conversation.title;
+                        const date = document.createElement('time');
+                        date.className = 'history-date';
+                        date.dateTime = new Date(conversation.updated * 1000).toISOString();
+                        date.textContent = new Date(conversation.updated * 1000).toLocaleString(currentLocale);
+                        open.append(title, date);
+                        open.addEventListener('click', () => openConversation(conversation.id).catch(() => alert(uiText('history_failed'))));
+                        const more = document.createElement('button');
+                        more.type = 'button';
+                        more.className = 'icon-button history-more';
+                        more.title = uiText('history_more');
+                        more.setAttribute('aria-label', more.title);
+                        more.setAttribute('aria-haspopup', 'menu');
+                        more.setAttribute('aria-expanded', 'false');
+                        more.innerHTML = '<i class="fas fa-ellipsis" aria-hidden="true"></i>';
+                        more.addEventListener('click', event => showHistoryMenu(event, conversation, more));
+                        row.addEventListener('contextmenu', event => showHistoryMenu(event, conversation, more, event.clientX !== 0 || event.clientY !== 0));
+                        row.addEventListener('keydown', event => {
+                            if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) showHistoryMenu(event, conversation, more);
+                        });
+                        row.append(open, more);
+                        list.appendChild(row);
+                    }
+                } catch {
+                    list.textContent = uiText('history_failed');
+                    if (restore) alert(uiText('history_failed'));
+                } finally {
+                    if (restore) setRequestPending(false);
+                }
+            }
+
+            historyBtn.addEventListener('click', () => {
+                if (requestPending || isRecording) return;
+                toggleSidebar(!sidebar.classList.contains('is-open'));
+                loadHistory();
+            });
+
+            document.getElementById('attach-image').addEventListener('click', () => imageUpload.click());
+            chatBody.addEventListener('click', event => {
+                const suggestion = event.target.closest('[data-prompt]');
+                if (!suggestion) return;
+                messageInput.value = uiText(suggestion.dataset.prompt);
+                messageInput.dispatchEvent(new Event('input'));
+                messageInput.focus();
+            });
             
             // Voice recording functionality
             voiceRecordBtn.addEventListener('click', toggleRecording);
@@ -569,9 +850,6 @@
             } catch (e) {
                 console.error('Web Audio API is not supported in this browser');
             }
-
-            // We only maintain display messages
-            let displayMessages = [];
 
             // English markup is the source of truth, so the original text is stashed once
             // and restored when switching back to English.
@@ -592,10 +870,17 @@
                     const translated = (UI_TEXT[currentLocale] || {})[key];
                     element.placeholder = translated || element.dataset.i18nPlaceholderDefault;
                 });
+                document.querySelectorAll('[data-i18n-label]').forEach(element => {
+                    const label = uiText(element.dataset.i18nLabel);
+                    element.setAttribute('aria-label', label);
+                    element.title = label;
+                });
                 document.documentElement.lang = currentLocale;
+                document.title = uiText('brand_title');
             }
 
             applyStaticTranslations();
+            loadHistory(true);
 
             const localeSelect = document.getElementById('locale-select');
             localeSelect.value = currentLocale;
@@ -609,10 +894,15 @@
                         credentials: 'include',
                         body: JSON.stringify({locale: chosen}),
                     });
-                    if (!res.ok) return;
+                    if (!res.ok) {
+                        this.value = currentLocale;
+                        return;
+                    }
                     currentLocale = chosen;
                     applyStaticTranslations();
+                    loadHistory();
                 } catch (error) {
+                    this.value = currentLocale;
                     console.error('Locale switch failed:', error);
                 }
             });
@@ -634,6 +924,10 @@
                     const data = await res.json();
                     document.getElementById('chat-model').value = data.chat_model || '';
                     document.getElementById('openai-base-url').value = data.openai_base_url || '';
+                    savedBaseUrl = data.openai_base_url || '';
+                    providerSelect.value = '';
+                    document.getElementById('model-list').classList.add('d-none');
+                    document.getElementById('openai-api-key').value = '';
                     document.getElementById('embedding-model').value = data.embedding_model || '';
                     document.getElementById('embedding-base-url').value = data.embedding_base_url || '';
                     // API keys 已脱敏，不填充
@@ -646,6 +940,11 @@
 
             saveSettingsBtn.addEventListener('click', async function() {
                 settingsFeedback.classList.add('d-none');
+                if (needsProviderKey()) {
+                    settingsFeedback.className = 'alert alert-danger mt-3';
+                    settingsFeedback.textContent = uiText('provider_key_required');
+                    return;
+                }
                 const payload = {
                     settings_password: document.getElementById('settings-password').value || undefined,
                     chat_model: document.getElementById('chat-model').value || undefined,
@@ -683,6 +982,10 @@
             const chatModelInput = document.getElementById('chat-model');
 
             fetchModelsBtn.addEventListener('click', async function() {
+                if (needsProviderKey()) {
+                    alert(uiText('provider_key_required'));
+                    return;
+                }
                 const btn = this;
                 const originalHtml = btn.innerHTML;
                 btn.disabled = true;
@@ -718,6 +1021,7 @@
                             option.textContent = model;
                             modelListSelect.appendChild(option);
                         });
+                        modelListSelect.selectedIndex = -1;
                         modelListSelect.classList.remove('d-none');
                         modelListSelect.title = uiText('select_model');
 
@@ -740,18 +1044,25 @@
             // Auto-resize textarea
             messageInput.addEventListener('input', function() {
                 this.style.height = 'auto';
-                this.style.height = (this.scrollHeight) + 'px';
+                this.style.height = Math.min(this.scrollHeight, 160) + 'px';
             });
             
             // Handle image upload
             imageUpload.addEventListener('change', function(e) {
                 if (e.target.files.length > 0) {
                     const file = e.target.files[0];
+                    if (!/\.(png|jpe?g)$/i.test(file.name)) {
+                        removeImageBtn.click();
+                        alert(uiText('invalid_image'));
+                        return;
+                    }
                     const reader = new FileReader();
                     
                     reader.onload = function(e) {
-                        previewImage.src = e.target.result;
-                        previewContainer.style.display = 'block';
+                        if (imageUpload.files[0] === file) {
+                            previewImage.src = e.target.result;
+                            previewContainer.style.display = 'block';
+                        }
                     };
                     
                     reader.readAsDataURL(file);
@@ -762,35 +1073,42 @@
             removeImageBtn.addEventListener('click', function() {
                 imageUpload.value = '';
                 previewContainer.style.display = 'none';
-                previewImage.src = '';
+                previewImage.removeAttribute('src');
             });
             
-            // Clear both the server-side conversation and the visible messages
+            // Create a named empty conversation immediately, preserving previous records.
             clearChatBtn.addEventListener('click', async function() {
-                const response = await fetch('/conversation/clear', {
-                    method: 'POST',
-                    credentials: 'include'
-                });
-                if (!response.ok) return;
-
-                displayMessages = [];
-                chatBody.innerHTML = `
-                    <div class="message assistant-message">
-                        <div class="agent-tag" data-i18n="tag_system">System</div>
-                        <p data-i18n="greeting">Hello! I'm your medical assistant. You can ask me health-related questions or upload medical images for analysis.</p>
-                    </div>
-                `;
-                // The rebuilt greeting carries English text, so translate it back in place.
-                applyStaticTranslations();
+                if (requestPending) return;
+                if (isRecording) return;
+                setRequestPending(true);
+                try {
+                    const response = await fetch('/conversations', {
+                        method: 'POST',
+                        credentials: 'include'
+                    });
+                    if (!response.ok) throw new Error(uiText('clear_failed'));
+                    activeConversationId = (await response.json()).id;
+                    resetConversationView();
+                    toggleSidebar(false);
+                    await loadHistory();
+                    messageInput.focus();
+                } catch (error) {
+                    alert(uiText('clear_failed'));
+                } finally {
+                    setRequestPending(false);
+                }
             });
             
             // Handle form submission
             chatForm.addEventListener('submit', async function(e) {
                 e.preventDefault();
+                if (requestPending || isRecording) return;
                 
                 // Get message from input or transcribed text
                 const message = messageInput.value.trim();
                 if (!message && !imageUpload.files.length) return;
+                document.getElementById('welcome-state')?.remove();
+                setRequestPending(true);
                 
                 // Store image data if available
                 let imageDataUrl = null;
@@ -858,12 +1176,17 @@
                         // Remove thinking indicator
                         chatBody.removeChild(thinkingElement);
                         handleAssistantResponse(data);
+                        imageUpload.value = '';
+                        previewContainer.style.display = 'none';
+                        previewImage.removeAttribute('src');
+                        setRequestPending(false);
                     } else {
                         // Text-only query - use SSE streaming
                         handleStreamingResponse(message, thinkingElement);
                     }
 
                 } catch (error) {
+                    setRequestPending(false);
                     console.error("Error:", error);
                     // Remove thinking indicator
                     if (thinkingElement.parentNode) {
@@ -887,7 +1210,7 @@
 
             // Allow sending message with Enter key
             messageInput.addEventListener('keydown', function(e) {
-                if (e.key === 'Enter' && !e.shiftKey) {
+                if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
                     e.preventDefault();
                     chatForm.dispatchEvent(new Event('submit'));
                 }
@@ -897,6 +1220,10 @@
         // Speech Recorder button function
         function toggleRecording() {
             const voiceButton = document.getElementById('voice-record-btn');
+            if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) {
+                alert(uiText('microphone_unavailable'));
+                return;
+            }
             
             if (!isRecording) {
                 // Start recording
@@ -915,8 +1242,7 @@
                             
                             // Reset UI
                             voiceButton.innerHTML = '<i class="fas fa-microphone"></i>';
-                            voiceButton.classList.remove('btn-danger');
-                            voiceButton.classList.add('btn-warning');
+                            voiceButton.classList.remove('is-recording');
                         });
                         
                         // Start recording
@@ -925,12 +1251,14 @@
                         
                         // Update UI
                         voiceButton.innerHTML = '<i class="fas fa-stop"></i>';
-                        voiceButton.classList.remove('btn-warning');
-                        voiceButton.classList.add('btn-danger');
+                        voiceButton.classList.add('is-recording');
+                        voiceButton.dataset.i18nLabel = 'stop_recording';
+                        voiceButton.title = uiText('stop_recording');
+                        voiceButton.setAttribute('aria-label', uiText('stop_recording'));
                     })
                     .catch(error => {
                         console.error('Error accessing microphone:', error);
-                        alert('Could not access microphone. Please check your browser permissions.');
+                        alert(uiText('microphone_unavailable'));
                     });
             } else {
                 // Stop recording
@@ -953,7 +1281,7 @@
             // Create a temporary element to display processing status
             const statusElement = document.createElement('div');
             statusElement.className = 'alert alert-info mt-2';
-            statusElement.innerHTML = 'Processing voice input...';
+            statusElement.textContent = uiText('transcribing');
             document.querySelector('.chat-footer').prepend(statusElement);
             
             // Use server-side transcription for recorded audio
@@ -968,6 +1296,7 @@
             .then(data => {
                 if (data.transcript) {
                     messageInput.value = data.transcript;
+                    messageInput.dispatchEvent(new Event('input'));
                     messageInput.focus();
                 } else {
                     throw new Error('Transcription failed');
@@ -976,14 +1305,17 @@
             .catch(error => {
                 console.error('Transcription error:', error);
                 statusElement.className = 'alert alert-danger mt-2';
-                statusElement.innerHTML = 'Failed to transcribe speech. Please try again or type your message.';
+                statusElement.textContent = uiText('transcription_failed');
             })
             .finally(() => {
                 // Clean up
                 setTimeout(() => {
                     statusElement.remove();
-                    voiceButton.disabled = false;
+                    voiceButton.disabled = requestPending;
                     voiceButton.innerHTML = '<i class="fas fa-microphone"></i>';
+                    voiceButton.dataset.i18nLabel = 'record_voice';
+                    voiceButton.title = uiText('record_voice');
+                    voiceButton.setAttribute('aria-label', uiText('record_voice'));
                 }, 3000);
             });
         }
@@ -1095,6 +1427,7 @@
                             // Stream complete
                             console.log('Stream done, closing EventSource');
                             eventSource.close();
+                            setRequestPending(false);
                             clearTimeout(renderDebounceTimer);
 
                             // Final render
@@ -1108,6 +1441,8 @@
 
                         case 'error':
                             eventSource.close();
+                            clearTimeout(renderDebounceTimer);
+                            setRequestPending(false);
                             if (thinkingElement.parentNode) {
                                 chatBody.removeChild(thinkingElement);
                             }
@@ -1117,7 +1452,7 @@
                             errorElement.innerHTML = `<div class="agent-tag">${agentLabel('System')}</div>`;
                             const errorMessage = document.createElement('p');
                             errorMessage.className = 'text-danger';
-                            errorMessage.textContent = data.message || 'An error occurred';
+                            errorMessage.textContent = data.message || uiText('generic_error');
                             errorElement.appendChild(errorMessage);
                             chatBody.appendChild(errorElement);
                             break;
@@ -1134,6 +1469,8 @@
             eventSource.onerror = (error) => {
                 console.error('SSE connection error:', error);
                 eventSource.close();
+                clearTimeout(renderDebounceTimer);
+                setRequestPending(false);
 
                 if (thinkingElement.parentNode) {
                     chatBody.removeChild(thinkingElement);
@@ -1144,7 +1481,7 @@
                 errorElement.innerHTML = `<div class="agent-tag">${agentLabel('System')}</div>`;
                 const errorMessage = document.createElement('p');
                 errorMessage.className = 'text-danger';
-                errorMessage.textContent = 'Connection lost. Please try again.';
+                errorMessage.textContent = uiText('connection_lost');
                 errorElement.appendChild(errorMessage);
                 chatBody.appendChild(errorElement);
             };
@@ -1266,7 +1603,7 @@
                 </div>
             `;
 
-            if (data.agent.includes("HUMAN_VALIDATION") || data.needs_validation) {
+            if (!data.historical && (data.agent.includes("HUMAN_VALIDATION") || data.needs_validation)) {
                 assistantHtml += `
                     <div class="mt-3 p-3 border rounded bg-light">
                         <p><strong>${uiText('validation_required')}</strong></p>
@@ -1280,7 +1617,7 @@
             assistantMessageElement.innerHTML = DOMPurify.sanitize(assistantHtml);
             chatBody.appendChild(assistantMessageElement);
 
-            if (data.agent.includes("HUMAN_VALIDATION") || data.needs_validation) {
+            if (!data.historical && (data.agent.includes("HUMAN_VALIDATION") || data.needs_validation)) {
                 assistantMessageElement.querySelectorAll('.validate-btn').forEach(button => {
                     button.addEventListener('click', async function () {
                         const validation = this.getAttribute('data-validation');
@@ -1519,10 +1856,10 @@
 
     <!-- LLM Settings Modal -->
     <div class="modal fade" id="settingsModal" tabindex="-1" aria-labelledby="settingsModalLabel" aria-hidden="true">
-        <div class="modal-dialog modal-lg">
+        <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
             <div class="modal-content">
                 <div class="modal-header">
-                    <h5 class="modal-title" id="settingsModalLabel" data-i18n="settings_title">LLM Settings</h5>
+                    <h5 class="modal-title" id="settingsModalLabel" data-i18n="settings_title">Model Settings</h5>
                     <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
                 </div>
                 <div class="modal-body">
@@ -1538,9 +1875,19 @@
                         <hr>
                         <h6 data-i18n="chat_model_section">Chat Model Settings</h6>
                         <div class="mb-3">
+                            <label for="provider-preset" class="form-label" data-i18n="provider_label">Provider preset</label>
+                            <select id="provider-preset" class="form-select">
+                                <option value="" data-i18n="provider_custom">Custom / current settings</option>
+                                <option value="ark" data-i18n="provider_ark">Volcengine Ark / Doubao</option>
+                                <option value="deepseek">DeepSeek</option>
+                                <option value="openai">OpenAI</option>
+                                <option value="qwen" data-i18n="provider_qwen">Alibaba Cloud / Qwen</option>
+                            </select>
+                        </div>
+                        <div class="mb-3">
                             <label for="chat-model" class="form-label" data-i18n="chat_model_label">Chat Model</label>
                             <div class="input-group">
-                                <input type="text" class="form-control" id="chat-model" placeholder="[特价Pro]gpt-5.6-luna">
+                                <input type="text" class="form-control" id="chat-model" placeholder="Model ID / ep-…">
                                 <button class="btn btn-outline-secondary" type="button" id="fetch-models-btn" title="Fetch available models">
                                     <i class="fas fa-sync-alt"></i>
                                 </button>
@@ -1549,7 +1896,7 @@
                         </div>
                         <div class="mb-3">
                             <label for="openai-base-url" class="form-label" data-i18n="base_url_label">Base URL</label>
-                            <input type="text" class="form-control" id="openai-base-url" placeholder="https://hk.chenmoai.cn/v1">
+                            <input type="text" class="form-control" id="openai-base-url" placeholder="https://api.openai.com/v1">
                         </div>
                         <div class="mb-3">
                             <label for="openai-api-key" class="form-label" data-i18n="api_key_label">API Key</label>

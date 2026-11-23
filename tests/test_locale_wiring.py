@@ -24,6 +24,9 @@ def load_function(tree, name, namespace):
     function.decorator_list = []
     function.args.defaults = []
     function.args.kw_defaults = [None for _ in function.args.kw_defaults]
+    for argument in function.args.args + function.args.kwonlyargs:
+        argument.annotation = None
+    function.returns = None
     exec(compile(ast.Module([function], type_ignores=[]), "app.py", "exec"), namespace)
     return namespace[name]
 
@@ -204,6 +207,7 @@ class CrisisNodeRuntimeTest(unittest.TestCase):
         namespace = {
             "AIMessage": FakeAIMessage,
             "config": self.config,
+            "logger": MagicMock(),
             "DEFAULT_LOCALE": DEFAULT_LOCALE,
             "build_crisis_response": build_crisis_response,
             "normalize_crisis_type": normalize_crisis_type,

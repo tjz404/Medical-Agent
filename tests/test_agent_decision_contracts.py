@@ -182,18 +182,20 @@ class AgentDecisionContractsTest(unittest.TestCase):
         crisis_source = code_source("run_crisis_agent")
 
         self.assertIn("crisis_category", crisis_source)
-        print_calls = [
+        log_calls = [
             ast.unparse(node)
             for node in ast.walk(find_node("run_crisis_agent", ast.FunctionDef))
             if isinstance(node, ast.Call)
-            and isinstance(node.func, ast.Name)
-            and node.func.id == "print"
+            and isinstance(node.func, ast.Attribute)
+            and isinstance(node.func.value, ast.Name)
+            and node.func.value.id == "logger"
         ]
-        self.assertTrue(print_calls)
-        for call in print_calls:
+        self.assertTrue(log_calls)
+        for call in log_calls:
             self.assertNotIn("current_input", call)
             self.assertNotIn("input_text", call)
             self.assertNotIn("messages", call)
+            self.assertNotIn("crisis_type", call)
 
     def test_text_agents_receive_the_extracted_query_variable(self):
         rag_function = find_node("run_rag_agent", ast.FunctionDef)

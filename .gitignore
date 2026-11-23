@@ -183,6 +183,7 @@ cython_debug/
 uploads/skin_lesion_output/segmentation_plot.png
 
 # Local database backups
+private/
 data/*.azure-backup/
 
 # Generated RAG stores and model cache
@@ -203,4 +204,3 @@ scripts/
 # Backup files and utility scripts
 *.backup
 reset_settings.sh
-

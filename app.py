@@ -6,6 +6,7 @@ import threading
 import time
 import uuid
 from typing import Dict, List, Optional, Union
+from urllib.parse import urlsplit
 
 import httpx
 import uvicorn
@@ -28,8 +29,9 @@ from pydub import AudioSegment
 from starlette.background import BackgroundTask
 from werkzeug.utils import secure_filename
 
-from agents.agent_decision import process_query, process_query_streaming
+from agents.agent_decision import forget_conversation, process_query, process_query_streaming
 from config import Config
+from conversation_store import conversation_store
 from i18n import (
     LOCALE_COOKIE,
     SUPPORTED_LOCALES,
@@ -105,7 +107,7 @@ app.add_middleware(
         "/transcribe": config.api.max_audio_upload_size * 1024 * 1024 + 64 * 1024,
         "/generate-speech": config.api.max_speech_text_length * 12 + 1024,
     },
-    rate_limited_paths={"/chat", "/upload", "/transcribe", "/generate-speech"},
+    rate_limited_paths={"/chat", "/chat-stream", "/upload", "/transcribe", "/generate-speech"},
 )
 
 # Set up directories
@@ -119,6 +121,7 @@ for directory in [UPLOAD_FOLDER, FRONTEND_UPLOAD_FOLDER, SPEECH_DIR]:
 
 # Mount static files directory
 app.mount("/data", StaticFiles(directory="data"), name="data")
+app.mount("/static", StaticFiles(directory="static"), name="static")
 
 # Set up templates
 templates = Jinja2Templates(directory="templates")
@@ -229,6 +232,9 @@ class QueryRequest(BaseModel):
     query: str
     conversation_history: List = []
 
+class ConversationTitleRequest(BaseModel):
+    title: str
+
 class SpeechRequest(BaseModel):
     text: str
     voice_id: str = "EXAMPLE_VOICE_ID"  # Default voice ID
@@ -310,6 +316,7 @@ def set_session_cookie(response: Response, session_id: str) -> None:
         httponly=True,
         secure=True,
         samesite="lax",
+        max_age=365 * 24 * 60 * 60,
     )
 
 
@@ -319,6 +326,13 @@ def delete_session_cookie(response: Response) -> None:
         httponly=True,
         secure=True,
         samesite="lax",
+    )
+
+
+def set_history_cookie(response: Response, owner: str) -> None:
+    response.set_cookie(
+        key="history_id", value=owner, httponly=True, secure=True,
+        samesite="lax", max_age=365 * 24 * 60 * 60,
     )
 
 
@@ -340,14 +354,14 @@ def set_locale_cookie(response: Response, locale: str) -> None:
 
 
 @app.get("/", response_class=HTMLResponse)
-async def index(request: Request, locale: Optional[str] = Cookie(None)):
-    """Serve the main HTML page with a fresh conversation."""
+async def index(request: Request, locale: Optional[str] = Cookie(None), history_id: Optional[str] = Cookie(None)):
+    """Serve the page without discarding the active conversation."""
     resolved = request_locale(request, locale)
     response = templates.TemplateResponse(
         "index.html",
         {"request": request, "locale": resolved},
     )
-    delete_session_cookie(response)
+    set_history_cookie(response, history_id or str(uuid.uuid4()))
     # Pin the resolved locale so the UI and the backend agree from the first turn.
     set_locale_cookie(response, resolved)
     return response
@@ -370,6 +384,69 @@ def set_locale(payload: LocaleRequest, response: Response):
 def clear_conversation(response: Response):
     """Start a fresh conversation on the next query."""
     delete_session_cookie(response)
+
+
+@app.get("/conversations")
+def list_conversations(response: Response, history_id: Optional[str] = Cookie(None), session_id: Optional[str] = Cookie(None)):
+    response.headers["Cache-Control"] = "no-store"
+    return {"conversations": conversation_store.list(history_id) if history_id else [], "active_id": session_id}
+
+
+@app.post("/conversations/{conversation_id}/open")
+def open_conversation(conversation_id: str, response: Response, history_id: Optional[str] = Cookie(None)):
+    if not history_id or not conversation_store.owns(history_id, conversation_id):
+        raise HTTPException(status_code=404, detail="Conversation not found.")
+    set_session_cookie(response, conversation_id)
+    response.headers["Cache-Control"] = "no-store"
+    return {"id": conversation_id, "messages": conversation_store.messages(conversation_id)}
+
+
+@app.post("/conversations", status_code=201)
+def create_conversation(response: Response, history_id: Optional[str] = Cookie(None)):
+    owner = history_id or str(uuid.uuid4())
+    conversation_id = conversation_store.create(owner)
+    set_history_cookie(response, owner)
+    set_session_cookie(response, conversation_id)
+    response.headers["Cache-Control"] = "no-store"
+    return {"id": conversation_id}
+
+
+@app.patch("/conversations/{conversation_id}")
+def rename_conversation(conversation_id: str, payload: ConversationTitleRequest, response: Response,
+                        history_id: Optional[str] = Cookie(None)):
+    title = payload.title.strip()
+    if not title or len(title) > 80 or any(ord(char) < 32 for char in title):
+        raise HTTPException(status_code=400, detail="Title must contain 1 to 80 characters without control characters.")
+    if not history_id or not conversation_store.rename(history_id, conversation_id, title):
+        raise HTTPException(status_code=404, detail="Conversation not found.")
+    response.headers["Cache-Control"] = "no-store"
+    return {"id": conversation_id, "title": title}
+
+
+@app.get("/conversations/{conversation_id}/export")
+def export_conversation(conversation_id: str, history_id: Optional[str] = Cookie(None)):
+    data = conversation_store.export(history_id, conversation_id) if history_id else None
+    if data is None:
+        raise HTTPException(status_code=404, detail="Conversation not found.")
+    return Response(
+        content=json.dumps(data, ensure_ascii=False, indent=2), media_type="application/json",
+        headers={"Cache-Control": "no-store", "Content-Disposition": 'attachment; filename="conversation.json"'},
+    )
+
+
+@app.delete("/conversations/{conversation_id}", status_code=204)
+def delete_conversation(conversation_id: str, response: Response,
+                        history_id: Optional[str] = Cookie(None), session_id: Optional[str] = Cookie(None)):
+    if not history_id or not conversation_store.delete(history_id, conversation_id):
+        raise HTTPException(status_code=404, detail="Conversation not found.")
+    forget_conversation(conversation_id)
+    with pending_validations_lock:
+        for validation_id, validation in list(pending_validations.items()):
+            if validation["session_id"] == conversation_id:
+                pending_validations.pop(validation_id, None)
+    if session_id == conversation_id:
+        delete_session_cookie(response)
+
 
 @app.get("/health")
 def health_check():
@@ -406,20 +483,21 @@ def chat(
     response: Response,
     session_id: Optional[str] = Cookie(None),
     locale: Optional[str] = Cookie(None),
+    history_id: Optional[str] = Cookie(None),
 ):
     """Process user text query through the multi-agent system."""
     if len(request.query) > config.api.max_speech_text_length:
         raise HTTPException(status_code=413, detail="Query is too long.")
-
-    # Generate session ID for cookie if it doesn't exist
-    if not session_id:
-        session_id = str(uuid.uuid4())
 
     resolved_locale = request_locale(http_request, locale)
 
     try:
         # 检查模型 API 凭证
         ensure_model_credentials()
+        owner = history_id or str(uuid.uuid4())
+        session_id = conversation_store.start_turn(owner, session_id, request.query)
+        set_history_cookie(response, owner)
+        set_session_cookie(response, session_id)
         # response_data['messages'] 是按时间顺序保存的完整对话消息列表
         # 进行查询处理
         response_data = process_query(
@@ -428,10 +506,8 @@ def chat(
             locale=resolved_locale,
         )
         response_text = response_data['messages'][-1].content
+        conversation_store.add_reply(session_id, response_text, response_data["agent_name"])
         
-        # Set session cookie
-        set_session_cookie(response, session_id)
-
         # 构建返回结果
         result = {
             "status": "success",
@@ -456,13 +532,14 @@ async def chat_stream(
     session_id: Optional[str] = Cookie(None),
     locale: Optional[str] = Cookie(None),
     http_request: Request = None,
+    history_id: Optional[str] = Cookie(None),
 ):
     """SSE endpoint for streaming chat responses."""
     if len(query) > config.api.max_speech_text_length:
         raise HTTPException(status_code=413, detail="Query is too long.")
 
-    if not session_id:
-        session_id = str(uuid.uuid4())
+    owner = history_id or str(uuid.uuid4())
+    session_id = conversation_store.start_turn(owner, session_id, query)
 
     resolved_locale = request_locale(http_request, locale)
 
@@ -475,6 +552,8 @@ async def chat_stream(
                 session_id=session_id,
                 locale=resolved_locale,
             ):
+                if event.get("type") == "response":
+                    conversation_store.add_reply(session_id, event["content"], event.get("agent", "System"))
                 # 每想出一个token，就会生成一个 event，加上yield（一道一道端），就会实时返回
                 # json.dumps(event) 把 Python 里的字典格式，翻译成全世界网络通用的 JSON 文本格式。
                 yield f"data: {json.dumps(event)}\n\n"
@@ -484,7 +563,7 @@ async def chat_stream(
         except Exception as e:
             yield f"data: {json.dumps({'type': 'error', 'message': str(e)})}\n\n"
 
-    return StreamingResponse(
+    response = StreamingResponse(
         event_stream(),
         media_type="text/event-stream",
         headers={
@@ -493,6 +572,9 @@ async def chat_stream(
             "X-Accel-Buffering": "no",
         }
     )
+    set_history_cookie(response, owner)
+    set_session_cookie(response, session_id)
+    return response
 
 @app.post("/upload")
 async def upload_image(
@@ -502,6 +584,7 @@ async def upload_image(
     text: str = Form(""),
     session_id: Optional[str] = Cookie(None),
     locale: Optional[str] = Cookie(None),
+    history_id: Optional[str] = Cookie(None),
 ):
     """Process medical image uploads with optional text input."""
     if len(text) > config.api.max_speech_text_length:
@@ -518,10 +601,6 @@ async def upload_image(
             }
         )
     
-    # Generate session ID for cookie if it doesn't exist
-    if not session_id:
-        session_id = str(uuid.uuid4())
-
     ensure_model_credentials()
 
     resolved_locale = request_locale(http_request, locale)
@@ -536,6 +615,11 @@ async def upload_image(
             file_path,
             config.api.max_image_upload_size * 1024 * 1024,
         )
+        owner = history_id or str(uuid.uuid4())
+        image_note = "[已上传医学图片]" if resolved_locale == "zh" else "[Medical image uploaded]"
+        session_id = conversation_store.start_turn(owner, session_id, f"{text}\n{image_note}".strip())
+        set_history_cookie(response, owner)
+        set_session_cookie(response, session_id)
         query = {"text": text, "image": file_path}
         response_data = process_query(
             query,
@@ -543,9 +627,7 @@ async def upload_image(
             locale=resolved_locale,
         )
         response_text = response_data['messages'][-1].content
-
-        # Set session cookie
-        set_session_cookie(response, session_id)
+        conversation_store.add_reply(session_id, response_text, response_data["agent_name"])
 
         result = {
             "status": "success",
@@ -849,9 +931,10 @@ def list_models(base_url: Optional[str] = None, api_key: Optional[str] = None, s
         raise HTTPException(status_code=403, detail="Invalid settings password")
 
     # Use provided values or fall back to current config
-    # Normalize base_url: remove trailing /v1 if present, we'll add it back
+    # Preserve provider-specific prefixes such as Ark's /api/v3.
     url = (base_url or get_runtime_config("openai_base_url", "https://hk.chenmoai.cn/v1")).rstrip("/")
-    url = url.removesuffix("/v1")
+    if not urlsplit(url).path:
+        url += "/v1"
     key = api_key or get_runtime_config("openai_api_key")
 
     if not key:
@@ -859,7 +942,7 @@ def list_models(base_url: Optional[str] = None, api_key: Optional[str] = None, s
 
     try:
         response = requests.get(
-            f"{url}/v1/models",
+            f"{url}/models",
             headers={"Authorization": f"Bearer {key}"},
             timeout=10
         )

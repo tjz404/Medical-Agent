@@ -23,6 +23,7 @@ from agents.image_analysis_agent import ImageAnalysisAgent
 from agents.rag_agent import MedicalRAG
 from agents.web_search_processor_agent import WebSearchProcessorAgent
 from config import Config
+from conversation_store import conversation_store
 from i18n import DEFAULT_LOCALE, language_name, validation_text
 from monitoring import record_agent_call
 
@@ -785,6 +786,24 @@ def build_thread_config(session_id: str) -> Dict:
     return {"configurable": {"thread_id": session_id}}
 
 
+def restore_conversation_messages(graph, session_id):
+    thread_config = build_thread_config(session_id)
+    if graph.get_state(thread_config).values.get("messages"):
+        return []
+    # The current user turn was already saved by the HTTP endpoint.
+    history = conversation_store.messages(session_id)[:-1]
+    return [HumanMessage(content=row["content"]) if row["role"] == "user"
+            else AIMessage(content=row["content"]) for row in history]
+
+
+def forget_conversation(session_id):
+    # This installed MemorySaver version has no delete_thread API.
+    memory.storage.pop(session_id, None)
+    for key in list(memory.writes):
+        if key[0] == session_id:
+            memory.writes.pop(key, None)
+
+
 async def process_query_streaming(
     query: Union[str, Dict],
     *,
@@ -815,7 +834,7 @@ async def process_query_streaming(
         if isinstance(query, dict):
             query = query.get("text", "") + ", user uploaded an image for diagnosis."
 
-        state["messages"] = [HumanMessage(content=query)]
+        state["messages"] = restore_conversation_messages(graph, session_id) + [HumanMessage(content=query)]
 
         # Stream graph execution with token-level events
         config_dict = build_thread_config(session_id)
@@ -826,6 +845,7 @@ async def process_query_streaming(
         # Only stream tokens from final response agents, not from routing/guardrails
         # RAG_AGENT excluded: need to check insufficient_info before displaying
         streamable_agents = {"CONVERSATION_AGENT", "WEB_SEARCH_PROCESSOR_AGENT"}
+        final_state = None
 
         async for event in graph.astream_events(state, config_dict, version='v2'):
             kind = event.get("event")
@@ -859,11 +879,13 @@ async def process_query_streaming(
             # Node end - extract agent name from output
             elif kind == "on_chain_end":
                 output = event.get("data", {}).get("output", {})
+                if not event.get("parent_ids") and isinstance(output, dict) and "messages" in output:
+                    final_state = output
                 if isinstance(output, dict) and "agent_name" in output:
                     agent_name = output["agent_name"]
 
-        # Get final state (for validation and metadata)
-        final_state = await graph.ainvoke(state, config_dict)
+        if final_state is None:
+            raise RuntimeError("Graph stream ended without a final state")
         response_text = final_state["messages"][-1].content
         agent_name = final_state.get("agent_name", "UNKNOWN")
 
@@ -936,7 +958,7 @@ def process_query(
             query = query.get("text", "") + ", user uploaded an image for diagnosis."
 
         # MessagesState 会把这条新消息与 Checkpointer 恢复出的历史消息合并。
-        state["messages"] = [HumanMessage(content=query)]
+        state["messages"] = restore_conversation_messages(graph, session_id) + [HumanMessage(content=query)]
 
         # session_id 被转换为 thread_id，用来隔离不同 HTTP 会话的检查点状态。
         result = graph.invoke(state, build_thread_config(session_id))
