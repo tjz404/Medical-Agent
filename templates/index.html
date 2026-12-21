@@ -70,10 +70,12 @@
         .header-actions .icon-button { border-color: var(--line); }
         .app-layout { flex: 1; min-height: 0; display: flex; }
         .sidebar { width: 260px; flex: 0 0 260px; min-height: 0; border-right: 1px solid var(--line); background: #eef0eb; display: flex; flex-direction: column; }
-        .sidebar-heading { padding: 16px; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-        .sidebar-heading h2 { font-size: 14px; margin: 0; }
+        .sidebar-heading { padding: 12px 16px; display: flex; align-items: center; justify-content: space-between; gap: 8px; border-bottom: 1px solid var(--line); }
+        .sidebar-heading h2 { display: flex; align-items: center; gap: 10px; font-size: 14px; font-weight: 600; margin: 0; }
+        .sidebar-heading h2 i { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 8px; background: #e1eae0; color: var(--primary); }
         .sidebar-close, #history-btn, .sidebar-backdrop { display: none; }
-        .history-list { display: flex; flex-direction: column; gap: 6px; padding: 0 10px 16px; overflow-y: auto; min-height: 0; }
+        .history-list { display: flex; flex-direction: column; gap: 6px; padding: 10px 10px 16px; overflow-y: auto; min-height: 0; }
+        .history-list:not(:has(.history-row)) { padding: 18px; color: var(--muted); font-size: 13px; }
         .history-row { display: flex; align-items: center; gap: 2px; min-width: 0; }
         .history-row .icon-button { width: 32px; height: 32px; flex-basis: 32px; }
         .history-open { flex: 1; min-width: 0; border: 0; background: transparent; color: var(--ink); text-align: left; padding: 8px; border-radius: 6px; }
@@ -96,11 +98,11 @@
         .session-status.is-pending .status-dot { background: #936114; animation: pulse 1.5s infinite; }
         .chat-container { flex: 1; min-height: 0; display: flex; flex-direction: column; }
         .chat-body {
-            flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain;
+            flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; container: chat / size;
             padding: 20px max(32px, calc((100% - 1016px) / 2));
             display: flex; flex-direction: column; scrollbar-width: thin; scrollbar-color: #bac0b7 transparent;
         }
-        .welcome-state { width: 100%; max-width: 760px; margin: auto; padding: 24px 0 40px; }
+        .welcome-state { width: 100%; max-width: 760px; margin: auto; }
         .welcome-emblem {
             width: 64px; height: 64px; display: grid; place-items: center;
             border-radius: 8px; color: var(--primary); box-shadow: var(--raised);
@@ -199,7 +201,6 @@
             .language-control .form-select { width: 76px; font-size: 12px; padding-left: 4px; }
             .workspace-heading { padding: 18px 20px 8px; }
             .chat-body { padding: 16px 20px; }
-            .welcome-state { padding: 24px 0; }
             .welcome-state h2 { font-size: 24px; margin-bottom: 24px; }
             .suggestions { grid-template-columns: 1fr; gap: 10px; }
             .suggestion { min-height: 56px; padding: 14px 16px; flex-direction: row; align-items: center; gap: 14px; }
@@ -219,8 +220,7 @@
             .workspace-heading, .chat-body { padding-inline: 16px; }
             .chat-footer { padding-inline: 12px; }
         }
-        @media (max-width: 768px) and (max-height: 700px) {
-            .welcome-state { padding: 8px 0; }
+        @container chat (max-height: 360px) {
             .welcome-emblem { display: none; }
             .welcome-state h2 { font-size: 20px; margin-bottom: 16px; }
             .suggestions { gap: 8px; }
@@ -258,7 +258,7 @@
         <div class="app-layout">
         <aside id="history-sidebar" class="sidebar" aria-labelledby="history-sidebar-title">
             <div class="sidebar-heading">
-                <h2 id="history-sidebar-title" data-i18n="history_title">Conversation history</h2>
+                <h2 id="history-sidebar-title"><i class="fas fa-clock-rotate-left" aria-hidden="true"></i><span data-i18n="history_title">Conversation history</span></h2>
                 <button type="button" class="icon-button sidebar-close" data-i18n-label="close" aria-label="Close"><i class="fas fa-xmark" aria-hidden="true"></i></button>
             </div>
             <nav id="history-list" class="history-list" data-i18n-label="history_title" aria-label="Conversation history" aria-live="polite"></nav>

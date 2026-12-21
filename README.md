@@ -9,17 +9,18 @@
 项目会根据问题类型，把请求交给合适的 Agent：常见医学问题先查知识库，需要近期信息时联网搜索，上传胸片时进入图像分析流程。你可以通过网页连续提问，也可以查看、导出和管理历史对话。
 
 > [!WARNING]
-> 本项目用于学习、研究和原型验证，不是医疗器械，也不能代替医生诊断。模型回答和影像分析都可能出错；如有急症，请及时联系当地急救服务，不要等待 AI 回复。
+> 本项目用于学习、研究和原型验证，不是医疗器械，也不能代替医生诊断。模型回答和影像分析都可能出错；如有急症，请及时联系当地急救服务，请勿等待 AI 回复。
 
 ## 目录
 
 - [主要功能](#主要功能)
 - [工作流程](#工作流程)
 - [快速开始](#快速开始)
+- [本地运行（不使用 Docker）](#本地运行不使用-docker)
 - [配置说明](#配置说明)
 - [导入知识库](#导入知识库)
 - [会话记录与隐私](#会话记录与隐私)
-- [开发与测试](#开发与测试)
+- [测试](#测试)
 - [项目结构](#项目结构)
 - [常见问题](#常见问题)
 - [参与贡献](#参与贡献)
@@ -132,6 +133,21 @@ docker run -d --name medical-assistant-app -p 127.0.0.1:8000:8000 --env-file .en
 
 </details>
 
+## 本地运行（不使用 Docker）
+
+不使用 Docker 时，建议使用 Python 3.11，并先安装 FFmpeg、OpenCV 和文档解析所需的系统依赖，具体可参考 [Dockerfile](Dockerfile)。
+
+请先完成“快速开始”中的代码获取、`.env` 和 Qdrant 配置，再在项目根目录运行：
+
+```bash
+python3.11 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+uvicorn app:app --host 127.0.0.1 --port 8000 --reload
+```
+
+启动后访问 <http://localhost:8000>。Docker 镜像使用 CPU 版 PyTorch；本地安装若也只需要 CPU，可参考 Dockerfile 中的安装方式，避免下载不需要的 CUDA 依赖。
+
 ## 配置说明
 
 - `.env`：API 密钥、服务地址、模型名称等配置，不要提交真实密钥。
@@ -192,20 +208,9 @@ docker compose up
 
 对话内容、上传图片和语音可能发送到你配置的第三方服务。对外部署必须使用 HTTPS，当前会话 Cookie 设置了 `Secure` 和 `HttpOnly`；请勿直接用局域网 HTTP 地址替代本机 `localhost` 访问。正式部署还需自行补齐访问控制和数据保护措施，不能只依赖设置密码。
 
-## 开发与测试
+## 测试
 
-不使用 Docker 时，建议使用 Python 3.11，并先安装 FFmpeg、OpenCV 和文档解析所需的系统依赖，具体可参考 [Dockerfile](Dockerfile)。
-
-```bash
-python3.11 -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.txt
-uvicorn app:app --host 127.0.0.1 --port 8000 --reload
-```
-
-请先完成前面的 `.env` 和 Qdrant 配置，所有命令都在项目根目录运行。Docker 镜像使用 CPU 版 PyTorch；本地安装若也只需要 CPU，可参考 Dockerfile 中的安装方式，避免下载不需要的 CUDA 依赖。
-
-运行测试：
+在已安装依赖的 Python 环境中，从项目根目录运行：
 
 ```bash
 python -m pytest tests/
