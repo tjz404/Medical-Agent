@@ -47,7 +47,7 @@ def create_chat_model(temperature):
     return ChatOpenAI(
         model=get_runtime_config("chat_model", "[特价Pro]gpt-5.6-luna"),
         api_key=get_runtime_config("openai_api_key"),
-        base_url=get_runtime_config("openai_base_url", "https://hk.chenmoai.cn/v1"),
+        base_url=get_runtime_config("openai_base_url", "https://api.openai.com/v1"),
         temperature=temperature,
     )
 
@@ -114,7 +114,7 @@ class RAGConfig:
             model=get_runtime_config("embedding_model", "qwen3.7-text-embedding"),
             dimensions=self.embedding_dim,
             api_key=get_runtime_config("embedding_api_key", get_runtime_config("openai_api_key")),
-            base_url=get_runtime_config("embedding_base_url", get_runtime_config("openai_base_url", "https://hk.chenmoai.cn/v1")),
+            base_url=get_runtime_config("embedding_base_url", get_runtime_config("openai_base_url", "https://api.openai.com/v1")),
             chunk_size=20,
             check_embedding_ctx_length=False,
         )

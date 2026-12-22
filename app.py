@@ -867,10 +867,10 @@ def get_settings(settings_password: Optional[str] = None):
 
     return {
         "chat_model": get_runtime_config("chat_model", "[特价Pro]gpt-5.6-luna"),
-        "openai_base_url": get_runtime_config("openai_base_url", "https://hk.chenmoai.cn/v1"),
+        "openai_base_url": get_runtime_config("openai_base_url", "https://api.openai.com/v1"),
         "openai_api_key_masked": "***" + (get_runtime_config("openai_api_key") or "")[-4:],
         "embedding_model": get_runtime_config("embedding_model", "qwen3.7-text-embedding"),
-        "embedding_base_url": get_runtime_config("embedding_base_url", get_runtime_config("openai_base_url", "https://hk.chenmoai.cn/v1")),
+        "embedding_base_url": get_runtime_config("embedding_base_url", get_runtime_config("openai_base_url", "https://api.openai.com/v1")),
         "embedding_api_key_masked": "***" + (get_runtime_config("embedding_api_key") or get_runtime_config("openai_api_key") or "")[-4:],
     }
 
@@ -932,7 +932,7 @@ def list_models(base_url: Optional[str] = None, api_key: Optional[str] = None, s
 
     # Use provided values or fall back to current config
     # Preserve provider-specific prefixes such as Ark's /api/v3.
-    url = (base_url or get_runtime_config("openai_base_url", "https://hk.chenmoai.cn/v1")).rstrip("/")
+    url = (base_url or get_runtime_config("openai_base_url", "https://api.openai.com/v1")).rstrip("/")
     if not urlsplit(url).path:
         url += "/v1"
     key = api_key or get_runtime_config("openai_api_key")
